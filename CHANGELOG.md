@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.1.2 - 2026-11-25
+
+- Added Python 3.11+ (`tomllib`) auto-resolution with `uv` fallback in `a2a/install.sh` and `a2a/doctor.sh` so Ubuntu 22.04 and other Python 3.10 hosts automatically resolve (or install via `uv python install 3.11`) a compatible interpreter and bind `~/.local/bin/labflow-a2a` to it, failing fast with an actionable error when neither Python >= 3.11 nor `uv` is available.
+- Made `a2a/install.sh` treat empty (0-byte or whitespace-only) `mcp_config.json` files as `{}` instead of failing JSON parsing.
+
 ## 2.1.1 - 2026-11-25
 
 - Refactored `a2a/labflow_a2a.py` (1,508 lines) into a clean, zero-dependency Python package `a2a/labflow_a2a/` (`config.py`, `sessions.py`, `codex_driver.py`, `coordinator.py`, `http_server.py`, `mcp_server.py`, `irq.py`, `cli.py`) installed to `~/.local/share/labflow-a2a/` with a portable `~/.local/bin/labflow-a2a` shim.

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Healthcheck & E2E verification for the Labflow Unified A2A 1.0 Service (v2.1.0).
+# Healthcheck & E2E verification for the Labflow Unified A2A 1.0 Service (v2.1.2).
 
 set -euo pipefail
 
@@ -22,7 +22,33 @@ pass() { printf '  [PASS] %-26s %s\n' "$1" "$2"; }
 warn() { printf '  [WARN] %-26s %s\n' "$1" "$2"; }
 fail() { printf '  [FAIL] %-26s %s\n' "$1" "$2"; FAILURES=$((FAILURES + 1)); }
 
-echo "Labflow A2A 1.0 Doctor (v2.1.1)"
+resolve_python() {
+  if command -v python3 >/dev/null 2>&1 && python3 -c 'import tomllib' >/dev/null 2>&1; then
+    echo "python3"
+    return 0
+  fi
+  local uv_bin=""
+  if command -v uv >/dev/null 2>&1; then
+    uv_bin="$(command -v uv)"
+  elif [[ -x "${HOME}/.local/bin/uv" ]]; then
+    uv_bin="${HOME}/.local/bin/uv"
+  fi
+  if [[ -z "$uv_bin" ]]; then
+    echo "[labflow/a2a] ERROR: Python >= 3.11 (with stdlib tomllib) is required, and 'uv' was not found." >&2
+    exit 1
+  fi
+  local py=""
+  py="$("$uv_bin" python find '>=3.11' 2>/dev/null || true)"
+  if [[ -z "$py" ]] || ! "$py" -c 'import tomllib' >/dev/null 2>&1; then
+    echo "[labflow/a2a] ERROR: Python >= 3.11 not found via uv (run ./a2a/install.sh or 'uv python install 3.11')." >&2
+    exit 1
+  fi
+  echo "$py"
+}
+
+PYTHON_BIN="$(resolve_python)"
+
+echo "Labflow A2A 1.0 Doctor (v2.1.2)"
 echo "-------------------------------"
 
 # 1. Binaries
@@ -57,7 +83,7 @@ for pair in "antigravity:${AGY_URL}" "codex:${CODEX_URL}"; do
 done
 
 # 3. Session Indexers + Host MCP Registrations
-python3 - "${BIN_DIR}/labflow-a2a" "${AGY_URL}" <<'EOF' || FAILURES=$((FAILURES + 1))
+"$PYTHON_BIN" - "${BIN_DIR}/labflow-a2a" "${AGY_URL}" <<'EOF' || FAILURES=$((FAILURES + 1))
 import json, pathlib, sys, tomllib, urllib.request
 
 srv_bin, agy_url = sys.argv[1:3]
@@ -109,7 +135,7 @@ EOF
 
 # 4. Live E2E Protocol + Session-IRQ Round-Trip
 if [[ "$RUN_E2E" -eq 1 && "$FAILURES" -eq 0 ]]; then
-  python3 - "${BIN_DIR}/labflow-a2a" "${BIN_DIR}/a2a" "${AGY_URL}" "${CODEX_URL}" <<'EOF' || FAILURES=$((FAILURES + 1))
+  "$PYTHON_BIN" - "${BIN_DIR}/labflow-a2a" "${BIN_DIR}/a2a" "${AGY_URL}" "${CODEX_URL}" <<'EOF' || FAILURES=$((FAILURES + 1))
 import json, subprocess, sys, threading, time, uuid
 
 srv_bin, a2a_bin, agy_url, codex_url = sys.argv[1:5]

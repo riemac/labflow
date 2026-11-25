@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Idempotent installer for the Labflow Unified Session-Addressable A2A 1.0 Layer (v2.1.0).
+# Idempotent installer for the Labflow Unified Session-Addressable A2A 1.0 Layer (v2.1.2).
 #
 # Actions:
 #   1. Installs official `a2aproject/a2a-cli` (`a2a`) into ~/.local/bin/a2a.
@@ -52,6 +52,41 @@ case "$UNAME_S" in
 esac
 
 log() { printf '[labflow/a2a] %s\n' "$*"; }
+
+resolve_python() {
+  if command -v python3 >/dev/null 2>&1 && python3 -c 'import tomllib' >/dev/null 2>&1; then
+    echo "python3"
+    return 0
+  fi
+  local uv_bin=""
+  if command -v uv >/dev/null 2>&1; then
+    uv_bin="$(command -v uv)"
+  elif [[ -x "${HOME}/.local/bin/uv" ]]; then
+    uv_bin="${HOME}/.local/bin/uv"
+  fi
+  if [[ -z "$uv_bin" ]]; then
+    echo "[labflow/a2a] ERROR: Python >= 3.11 (with stdlib tomllib) is required, and 'uv' was not found to provision one." >&2
+    exit 1
+  fi
+  local py=""
+  py="$("$uv_bin" python find '>=3.11' 2>/dev/null || true)"
+  if [[ -z "$py" ]]; then
+    if [[ "$DRY_RUN" -eq 1 ]]; then
+      echo "[labflow/a2a] ERROR: Python >= 3.11 not found via uv (run without --dry-run or run 'uv python install 3.11' first)." >&2
+      exit 1
+    fi
+    log "System python3 lacks tomllib (<3.11); installing Python 3.11 via uv..." >&2
+    "$uv_bin" python install 3.11 >&2
+    py="$("$uv_bin" python find '>=3.11' 2>/dev/null || true)"
+  fi
+  if [[ -z "$py" ]] || ! "$py" -c 'import tomllib' >/dev/null 2>&1; then
+    echo "[labflow/a2a] ERROR: Failed to locate a working Python >= 3.11 via uv." >&2
+    exit 1
+  fi
+  echo "$py"
+}
+
+PYTHON_BIN="$(resolve_python)"
 
 # 1. Install official `a2a` CLI
 install_a2a_cli() {
@@ -128,7 +163,7 @@ else
 #!/usr/bin/env bash
 set -euo pipefail
 export PYTHONPATH="${PKG_ROOT}\${PYTHONPATH:+:\$PYTHONPATH}"
-exec python3 -m labflow_a2a "\$@"
+exec "${PYTHON_BIN}" -m labflow_a2a "\$@"
 EOF
   chmod 0755 "$SRV_DST"
   log "Installed modular package -> ${PKG_DST} and shim -> ${SRV_DST}"
@@ -205,7 +240,7 @@ EOF
 fi
 
 # 5. Surgically register `a2a` MCP server in Antigravity & Codex host configs
-python3 - "$SRV_DST" "$DRY_RUN" "$WITH_CLAUDE" <<'EOF'
+"$PYTHON_BIN" - "$SRV_DST" "$DRY_RUN" "$WITH_CLAUDE" <<'EOF'
 import datetime, json, pathlib, re, shutil, sys, tomllib
 
 srv_bin, dry_run_s, with_claude_s = sys.argv[1:4]
@@ -223,7 +258,8 @@ def patch_json_mcp(path: pathlib.Path, self_agent: str, include_disabled: bool) 
     if not path.exists():
         print(f"[labflow/a2a] SKIP: {path} not present on this host")
         return
-    data = json.loads(path.read_text(encoding="utf-8"))
+    raw_text = path.read_text(encoding="utf-8").strip()
+    data = json.loads(raw_text) if raw_text else {}
     servers = data.setdefault("mcpServers", {})
     desired = {
         "command": srv_bin,
