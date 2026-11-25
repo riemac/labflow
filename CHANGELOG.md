@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.2.0 - 2026-11-25
+
+- Upgraded the `a2a/` workbench transport layer (`labflow-a2a`) for live streaming cross-agent collaboration while preserving strict transport neutrality:
+  - Added A2A 1.0 `FilePart` local-path `attachments` support across `a2a_send`, `a2a_reply`, HTTP endpoints, and natural Codex chat-bubble rendering.
+  - Added `delivery_mode` (`"steer"` default, `"queue"`, `"interrupt"`) on `a2a_send` for daemon-driven Codex turns: immediate mid-turn injection via official `turn/steer`, race-free in-daemon follow-up queueing without writer-lock self-collision, and explicit `turn/interrupt` + clean restart.
+  - Added optional Codex session/turn controls (`model`, `effort`, `service_tier`, `title`, `approval_policy`, `sandbox`) using documented `codex app-server` schemas (`approvalPolicy="never"`, `sandbox="danger-full-access"` defaults for unattended daemon turns) and strict parent `(threadId, turnId)` filtering on `turn/completed` so multiplexed subagent completions never prematurely terminate the parent turn; raised default `TURN_TIMEOUT_SEC` to 7200 s.
+  - Wired `a2a_reply` and Codex turn-end failure callbacks to trigger the sender's `irq.json`, and added `--task <task_id>` tracking to `labflow-a2a wait-irq` so a single zero-CPU listener wakes on both mid-task `inbound_task` messages and tracked outbound `task_done` events.
+  - Documented the **Transport Neutrality & Harness Isolation** RSI principle in `a2a/AGENTS.md`.
+- Added dual-platform symmetric **`a2a-collab`** skill (byte-for-byte identical in `antigravity/skills/a2a-collab/` and `codex/skills/a2a-collab/` with English `SKILL.md`, Chinese `SKILL_CN.md`, and `references/{mcp-primitives.md,cli-and-irq.md,delivery-modes.md}`) establishing event-driven streaming peer collaboration norms.
+- Added Antigravity-only **`a2a-research-lead`** skill (`antigravity/skills/a2a-research-lead/{SKILL.md,SKILL_CN.md}`) decoupling lead-researcher orchestration, write-boundary governance, and human-in-the-loop artifact verification from the generic `a2a-collab` protocol.
+- Added Python 3.11+ (`uv`) fallback to `codex/skills/self-update/scripts/reload_labflow_plugin.sh` (and dynamic version header in `a2a/doctor.sh`) so plugin reload and custom-worker sync work seamlessly on Ubuntu 22.04 / Python 3.10 hosts.
+- Synchronized `VERSION`, `a2a/labflow_a2a/__init__.py`, `codex/.codex-plugin/plugin.json`, and `antigravity/rules/AGENTS.md` to `2.2.0`.
+
 ## 2.1.2 - 2026-11-25
 
 - Added Python 3.11+ (`tomllib`) auto-resolution with `uv` fallback in `a2a/install.sh` and `a2a/doctor.sh` so Ubuntu 22.04 and other Python 3.10 hosts automatically resolve (or install via `uv python install 3.11`) a compatible interpreter and bind `~/.local/bin/labflow-a2a` to it, failing fast with an actionable error when neither Python >= 3.11 nor `uv` is available.

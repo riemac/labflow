@@ -22,8 +22,11 @@ IN_MOVED_TO = 0x00000080
 IN_CREATE = 0x00000100
 
 
-def run_wait_irq(agent: str, session_spec: str, timeout_sec: float) -> int:
-    """Block with 0% CPU via Linux inotify until an inbound A2A task arrives for this session."""
+TERMINAL_TASK_STATES = {"TASK_STATE_COMPLETED", "TASK_STATE_FAILED", "TASK_STATE_CANCELED"}
+
+
+def run_wait_irq(agent: str, session_spec: str, timeout_sec: float, task_id: str = "") -> int:
+    """Block with 0% CPU via Linux inotify until an inbound A2A task arrives or tracked task completes."""
     if session_spec in ("auto", ""):
         sid = detect_self_session_id(agent)
         if not sid:
@@ -45,6 +48,19 @@ def run_wait_irq(agent: str, session_spec: str, timeout_sec: float) -> int:
         qs = urllib.parse.urlencode({"agent": agent, "session_id": sid})
         return http_json("GET", f"{control_url}/internal/inbox?{qs}", timeout=5.0).get("inbox", [])
 
+    def fetch_tracked_task() -> dict[str, Any] | None:
+        if not task_id:
+            return None
+        try:
+            t = http_json("GET", f"{control_url}/tasks/{urllib.parse.quote(task_id)}", timeout=5.0)
+            state = (t.get("status") or {}).get("state", "")
+            meta = t.get("metadata") or {}
+            if state in TERMINAL_TASK_STATES or meta.get("turnCompletedWithoutReply"):
+                return t
+        except Exception:
+            pass
+        return None
+
     # Arm inotify BEFORE checking pending inbox so no arrival can slip through the window.
     inotify_fd = -1
     if sys.platform.startswith("linux"):
@@ -57,7 +73,7 @@ def run_wait_irq(agent: str, session_spec: str, timeout_sec: float) -> int:
                 ctypes.c_uint32(IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE),
             )
 
-    atomic_write_json(armed_file, {"pid": os.getpid(), "session_id": sid, "armed_at": utc_now_iso()})
+    atomic_write_json(armed_file, {"pid": os.getpid(), "session_id": sid, "task_id": task_id, "armed_at": utc_now_iso()})
 
     def _cleanup(*_args: Any) -> None:
         armed_file.unlink(missing_ok=True)
@@ -71,6 +87,10 @@ def run_wait_irq(agent: str, session_spec: str, timeout_sec: float) -> int:
     signal.signal(signal.SIGTERM, lambda _s, _f: (_cleanup(), sys.exit(143)))
 
     try:
+        done_task = fetch_tracked_task()
+        if done_task is not None:
+            print(json.dumps({"event": "task_done", "agent": agent, "session_id": sid, "task": done_task}, ensure_ascii=False, indent=2))
+            return 0
         pending = fetch_pending()
         if pending:
             print(json.dumps({"event": "inbound_task", "agent": agent, "session_id": sid, "inbox": pending}, ensure_ascii=False, indent=2))
@@ -80,7 +100,7 @@ def run_wait_irq(agent: str, session_spec: str, timeout_sec: float) -> int:
         while True:
             wait_s = None if deadline is None else max(0.0, deadline - time.time())
             if wait_s is not None and wait_s <= 0:
-                print(json.dumps({"event": "timeout", "agent": agent, "session_id": sid}, ensure_ascii=False))
+                print(json.dumps({"event": "timeout", "agent": agent, "session_id": sid, "task_id": task_id}, ensure_ascii=False))
                 return 0
 
             if inotify_fd >= 0:
@@ -93,6 +113,10 @@ def run_wait_irq(agent: str, session_spec: str, timeout_sec: float) -> int:
             else:
                 time.sleep(min(1.0, wait_s if wait_s is not None else 1.0))
 
+            done_task = fetch_tracked_task()
+            if done_task is not None:
+                print(json.dumps({"event": "task_done", "agent": agent, "session_id": sid, "task": done_task}, ensure_ascii=False, indent=2))
+                return 0
             pending = fetch_pending()
             if pending:
                 print(json.dumps({"event": "inbound_task", "agent": agent, "session_id": sid, "inbox": pending}, ensure_ascii=False, indent=2))

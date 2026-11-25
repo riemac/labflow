@@ -88,6 +88,32 @@ fi
 
 "$codex_bin" plugin add "$plugin_selector"
 
+# Resolve Python >= 3.11 (stdlib tomllib) for install_workers.py on Python 3.10 hosts.
+resolve_python() {
+  if command -v python3 >/dev/null 2>&1 && python3 -c 'import tomllib' >/dev/null 2>&1; then
+    printf '%s\n' "python3"
+    return 0
+  fi
+  local uv_bin=""
+  if command -v uv >/dev/null 2>&1; then
+    uv_bin="$(command -v uv)"
+  elif [[ -x "${HOME}/.local/bin/uv" ]]; then
+    uv_bin="${HOME}/.local/bin/uv"
+  fi
+  if [[ -n "$uv_bin" ]]; then
+    local py=""
+    py="$("$uv_bin" python find '>=3.11' 2>/dev/null || true)"
+    if [[ -n "$py" ]] && "$py" -c 'import tomllib' >/dev/null 2>&1; then
+      printf '%s\n' "$py"
+      return 0
+    fi
+  fi
+  printf 'Python >= 3.11 (with stdlib tomllib) is required for install_workers.py; install Python 3.11+ or uv.\n' >&2
+  exit 1
+}
+
+python_bin="$(resolve_python)"
+
 # The runtime loads regular TOML files; preserve user edits via the hash ledger.
 codex_home="${CODEX_HOME:-${HOME}/.codex}"
 cache_root="${codex_home}/plugins/cache/${marketplace_id}/${plugin_name}"
@@ -96,13 +122,13 @@ if [[ -d "$cache_root" ]]; then
   printf 'Cache updated: %s\n' "${latest_cache:-$cache_root}"
   # Resolve the versioned cache after reinstall so reviewer skill toggles point
   # at the actual files loaded by this session.
-  python3 "$script_dir/install_workers.py" \
+  "$python_bin" "$script_dir/install_workers.py" \
     --source-dir "$marketplace_root/codex/agents" \
     --target-dir "$codex_home/agents" \
     --cache-root "$cache_root"
 else
   printf 'Warning: cache directory not found at %s\n' "$cache_root" >&2
-  python3 "$script_dir/install_workers.py" \
+  "$python_bin" "$script_dir/install_workers.py" \
     --source-dir "$marketplace_root/codex/agents" \
     --target-dir "$codex_home/agents"
 fi

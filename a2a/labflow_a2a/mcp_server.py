@@ -11,6 +11,7 @@ import uuid
 from typing import Any
 
 from .config import AGENTS_CONFIG, VERSION
+from .coordinator import build_file_parts
 from .sessions import detect_self_session_id, list_antigravity_sessions, list_codex_sessions
 
 
@@ -58,7 +59,24 @@ MCP_TOOLS: list[dict[str, Any]] = [
                     "default": "latest",
                 },
                 "text": {"type": "string", "description": "Natural-language message body to send."},
+                "attachments": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional local file paths (images, videos, JSON, logs) attached as A2A FilePart URIs for the peer to inspect locally.",
+                },
                 "cwd": {"type": "string", "description": "Working directory filter (or directory for session='new')."},
+                "model": {"type": "string", "description": "Optional Codex model override (e.g. 'gpt-6.2-astra', 'gpt-6.2-sol') for new/cold turns."},
+                "effort": {"type": "string", "description": "Optional Codex reasoning effort override (e.g. 'max', 'high', 'xhigh') for new/cold turns."},
+                "service_tier": {"type": "string", "description": "Optional Codex service tier override (e.g. 'default' for standard speed, 'fast' for priority)."},
+                "approval_policy": {"type": "string", "description": "Optional Codex approvalPolicy ('never', 'on-request', 'untrusted'; default 'never' for A2A turns)."},
+                "sandbox": {"type": "string", "description": "Optional Codex sandbox mode ('danger-full-access', 'workspace-write', 'read-only'; default 'danger-full-access')."},
+                "delivery_mode": {
+                    "type": "string",
+                    "enum": ["steer", "queue", "interrupt"],
+                    "default": "steer",
+                    "description": "How to deliver to an active daemon-driven Codex turn: 'steer' (default, immediate mid-turn turn/steer), 'queue' (run after current turn), or 'interrupt' (turn/interrupt then start fresh turn).",
+                },
+                "title": {"type": "string", "description": "Optional sidebar thread title when creating a new Codex session (session='new')."},
                 "blocking": {"type": "boolean", "default": True, "description": "Wait for the target session's reply."},
                 "timeout_sec": {"type": "number", "default": 90, "description": "Max seconds to wait before returning WORKING task_id."},
             },
@@ -99,6 +117,11 @@ MCP_TOOLS: list[dict[str, Any]] = [
             "properties": {
                 "task_id": {"type": "string"},
                 "text": {"type": "string", "description": "Reply content to return as an A2A Artifact."},
+                "attachments": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "Optional local file paths (images, videos, JSON, logs) attached as A2A FilePart URIs in the reply artifact.",
+                },
             },
             "required": ["task_id", "text"],
         },
@@ -146,11 +169,42 @@ def handle_mcp_tool(self_agent: str, name: str, args: dict[str, Any]) -> Any:
         url = resolve_agent_url(str(args["agent"]))
         session = str(args.get("session") or "latest")
         text = str(args["text"])
+        attachments = args.get("attachments") if isinstance(args.get("attachments"), list) else []
         cwd = str(args.get("cwd") or "")
+        model = str(args.get("model") or "")
+        effort = str(args.get("effort") or "")
+        service_tier = str(args.get("service_tier") or "")
+        approval_policy = str(args.get("approval_policy") or "")
+        sandbox = str(args.get("sandbox") or "")
+        delivery_mode = str(args.get("delivery_mode") or "steer")
+        title = str(args.get("title") or "")
         blocking = bool(args.get("blocking", True))
         timeout_sec = float(args.get("timeout_sec", 90.0))
         self_sid = detect_self_session_id(self_agent)
         sender_label = f"{self_agent}:{self_sid[:8]}" if self_sid else self_agent
+        parts: list[dict[str, Any]] = [{"text": text}, *build_file_parts(attachments)]
+        meta: dict[str, Any] = {
+            "from": sender_label,
+            "fromAgent": self_agent,
+            "fromSessionId": self_sid,
+            "session": session,
+            "cwd": cwd,
+            "delivery_mode": delivery_mode,
+            "blocking": blocking,
+            "timeout_sec": timeout_sec,
+        }
+        if model:
+            meta["model"] = model
+        if effort:
+            meta["effort"] = effort
+        if service_tier:
+            meta["service_tier"] = service_tier
+        if approval_policy:
+            meta["approval_policy"] = approval_policy
+        if sandbox:
+            meta["sandbox"] = sandbox
+        if title:
+            meta["title"] = title
 
         rpc_req = {
             "jsonrpc": "2.0",
@@ -161,16 +215,8 @@ def handle_mcp_tool(self_agent: str, name: str, args: dict[str, Any]) -> Any:
                     "messageId": str(uuid.uuid4()),
                     "contextId": session,
                     "role": "ROLE_USER",
-                    "parts": [{"text": text}],
-                    "metadata": {
-                        "from": sender_label,
-                        "fromAgent": self_agent,
-                        "fromSessionId": self_sid,
-                        "session": session,
-                        "cwd": cwd,
-                        "blocking": blocking,
-                        "timeout_sec": timeout_sec,
-                    },
+                    "parts": parts,
+                    "metadata": meta,
                 },
                 "configuration": {"returnImmediately": not blocking},
             },
@@ -210,10 +256,17 @@ def handle_mcp_tool(self_agent: str, name: str, args: dict[str, Any]) -> Any:
         return {"self_agent": self_agent, "session_id": sid or "(all)", "inbox": res.get("inbox", [])}
 
     if name == "a2a_reply":
+        payload: dict[str, Any] = {
+            "task_id": str(args["task_id"]),
+            "text": str(args["text"]),
+            "responder": self_agent,
+        }
+        if isinstance(args.get("attachments"), list):
+            payload["attachments"] = args["attachments"]
         res = http_json(
             "POST",
             f"{control_url}/internal/reply",
-            payload={"task_id": str(args["task_id"]), "text": str(args["text"]), "responder": self_agent},
+            payload=payload,
             timeout=10.0,
         )
         if "error" in res:

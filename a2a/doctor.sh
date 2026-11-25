@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Healthcheck & E2E verification for the Labflow Unified A2A 1.0 Service (v2.1.2).
+# Healthcheck & E2E verification for the Labflow Unified A2A 1.0 Service.
 
 set -euo pipefail
 
@@ -47,8 +47,10 @@ resolve_python() {
 }
 
 PYTHON_BIN="$(resolve_python)"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+DOCTOR_VERSION="$(tr -d '[:space:]' < "${SCRIPT_DIR}/../VERSION" 2>/dev/null || echo "dev")"
 
-echo "Labflow A2A 1.0 Doctor (v2.1.2)"
+echo "Labflow A2A 1.0 Doctor (v${DOCTOR_VERSION})"
 echo "-------------------------------"
 
 # 1. Binaries

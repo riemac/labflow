@@ -11,7 +11,7 @@ import urllib.parse
 from typing import Any
 
 from .config import AGENTS_CONFIG, BIND_HOST, VERSION
-from .coordinator import TaskCoordinator
+from .coordinator import TaskCoordinator, build_file_parts
 from .sessions import list_antigravity_sessions, list_codex_sessions
 
 
@@ -37,8 +37,8 @@ def build_agent_card(agent_name: str) -> dict[str, Any]:
             {"url": url, "protocolBinding": "HTTP+JSON", "protocolVersion": "1.0"},
         ],
         "capabilities": {"streaming": False, "pushNotifications": False},
-        "defaultInputModes": ["text/plain"],
-        "defaultOutputModes": ["text/plain"],
+        "defaultInputModes": ["text/plain", "application/json", "image/*", "video/*"],
+        "defaultOutputModes": ["text/plain", "application/json", "image/*", "video/*"],
         "skills": [
             {
                 "id": "workbench-session-messaging",
@@ -127,10 +127,13 @@ class A2ARequestHandler(http.server.BaseHTTPRequestHandler):
         msg = params.get("message") or {}
         parts = msg.get("parts") or []
         text = "\n".join(p.get("text", "") for p in parts if isinstance(p, dict) and "text" in p)
+        file_parts = [p for p in parts if isinstance(p, dict) and ("file" in p or "fileWithUri" in p)]
         meta = dict(params.get("metadata") or {})
         msg_meta = msg.get("metadata") or {}
         if isinstance(msg_meta, dict):
             meta.update(msg_meta)
+        if isinstance(meta.get("attachments"), list) and not file_parts:
+            file_parts = build_file_parts(meta.get("attachments"))
 
         session_spec = str(meta.get("session") or msg.get("contextId") or "latest")
         cwd = str(meta.get("cwd") or "")
@@ -147,6 +150,7 @@ class A2ARequestHandler(http.server.BaseHTTPRequestHandler):
             sender=sender,
             message_id=str(msg.get("messageId") or ""),
             extra_meta=meta,
+            file_parts=file_parts,
             blocking=blocking,
             timeout_sec=timeout_sec,
         )
@@ -164,10 +168,12 @@ class A2ARequestHandler(http.server.BaseHTTPRequestHandler):
 
         if path == "/internal/reply":
             try:
+                file_parts = build_file_parts(body.get("attachments")) if isinstance(body.get("attachments"), list) else None
                 task = coord.complete_task(
                     task_id=str(body["task_id"]),
                     reply_text=str(body["text"]),
                     responder=str(body.get("responder") or self.server.agent_name),
+                    file_parts=file_parts,
                 )
                 self._send_json(200, {"task": task})
             except Exception as e:

@@ -3,16 +3,76 @@
 from __future__ import annotations
 
 import json
+import mimetypes
+import os
 import pathlib
 import subprocess
 import threading
 import time
+import urllib.parse
 import uuid
 from typing import Any
 
 from .codex_driver import create_new_codex_session, dispatch_to_codex
 from .config import atomic_write_json, check_irq_armed, session_dir_for, state_root, utc_now_iso
 from .sessions import resolve_existing_session
+
+
+def build_file_parts(attachments: list[str] | None) -> list[dict[str, Any]]:
+    """Convert local file paths or file:// URIs into A2A 1.0 FilePart dicts."""
+    parts: list[dict[str, Any]] = []
+    for raw in attachments or []:
+        s = str(raw).strip()
+        if not s:
+            continue
+        if s.startswith("file://"):
+            uri = s
+            local_path = urllib.parse.unquote(urllib.parse.urlparse(s).path)
+        elif "://" in s:
+            uri = s
+            local_path = s
+        else:
+            local_path = os.path.abspath(os.path.expanduser(s))
+            uri = pathlib.Path(local_path).as_uri()
+        mime, _ = mimetypes.guess_type(local_path)
+        parts.append({
+            "file": {
+                "uri": uri,
+                "mimeType": mime or "application/octet-stream",
+                "name": os.path.basename(local_path) or "attachment",
+            }
+        })
+    return parts
+
+
+def extract_file_parts(parts: list[dict[str, Any]] | None) -> list[dict[str, str]]:
+    """Extract normalized attachment descriptors from A2A 1.0 message/artifact parts."""
+    out: list[dict[str, str]] = []
+    for p in parts or []:
+        if not isinstance(p, dict):
+            continue
+        fobj = p.get("file") if isinstance(p.get("file"), dict) else None
+        uri = ""
+        mime = ""
+        name = ""
+        if fobj:
+            uri = str(fobj.get("uri") or "")
+            mime = str(fobj.get("mimeType") or fobj.get("mediaType") or "")
+            name = str(fobj.get("name") or "")
+        elif "fileWithUri" in p:
+            uri = str(p.get("fileWithUri") or "")
+            mime = str(p.get("mediaType") or p.get("mimeType") or "")
+            name = str(p.get("name") or "")
+        if not uri:
+            continue
+        local_path = urllib.parse.unquote(urllib.parse.urlparse(uri).path) if uri.startswith("file://") else ""
+        out.append({
+            "uri": uri,
+            "path": local_path,
+            "mimeType": mime or (mimetypes.guess_type(local_path or uri)[0] or "application/octet-stream"),
+            "name": name or os.path.basename(local_path or uri),
+        })
+    return out
 
 
 class TaskCoordinator:
@@ -50,13 +110,32 @@ class TaskCoordinator:
                 and t.get("status", {}).get("state") in ("TASK_STATE_SUBMITTED", "TASK_STATE_WORKING")
             )
 
-    def resolve_session(self, agent: str, session_spec: str, cwd: str = "") -> tuple[str, dict[str, Any]]:
+    def resolve_session(
+        self,
+        agent: str,
+        session_spec: str,
+        cwd: str = "",
+        extra_meta: dict[str, Any] | None = None,
+    ) -> tuple[str, dict[str, Any]]:
         spec = (session_spec or "latest").strip()
         if agent == "codex" and spec.lower() == "new":
-            new_id, new_proc = create_new_codex_session(cwd=cwd)
+            meta = extra_meta or {}
+            model = str(meta.get("model") or "")
+            service_tier = str(meta.get("service_tier") or meta.get("serviceTier") or "")
+            title = str(meta.get("title") or "")
+            approval_policy = str(meta.get("approval_policy") or meta.get("approvalPolicy") or "")
+            sandbox = str(meta.get("sandbox") or "")
+            new_id, new_proc = create_new_codex_session(
+                cwd=cwd,
+                model=model,
+                service_tier=service_tier,
+                title=title,
+                approval_policy=approval_policy,
+                sandbox=sandbox,
+            )
             return new_id, {
                 "session_id": new_id,
-                "title": "(new session)",
+                "title": title or "(new session)",
                 "cwd": cwd or str(pathlib.Path.home()),
                 "_new_proc": new_proc,
             }
@@ -71,10 +150,13 @@ class TaskCoordinator:
         sender: str = "peer",
         message_id: str = "",
         extra_meta: dict[str, Any] | None = None,
+        file_parts: list[dict[str, Any]] | None = None,
         blocking: bool = True,
         timeout_sec: float = 90.0,
     ) -> dict[str, Any]:
-        session_id, session_meta = self.resolve_session(target_agent, session_spec or "latest", cwd=cwd)
+        session_id, session_meta = self.resolve_session(
+            target_agent, session_spec or "latest", cwd=cwd, extra_meta=extra_meta
+        )
         task_id = str(uuid.uuid4())
         msg_id = message_id or str(uuid.uuid4())
         now = utc_now_iso()
@@ -88,26 +170,38 @@ class TaskCoordinator:
         if extra_meta:
             msg_metadata.update(extra_meta)
 
+        parts: list[dict[str, Any]] = [{"text": text}]
+        if file_parts:
+            parts.extend(file_parts)
+        attachments = extract_file_parts(parts)
+
         user_msg = {
             "messageId": msg_id,
             "contextId": session_id,
             "taskId": task_id,
             "role": "ROLE_USER",
-            "parts": [{"text": text}],
+            "parts": parts,
             "metadata": msg_metadata,
         }
+
+        task_meta: dict[str, Any] = {
+            "targetAgent": target_agent,
+            "targetSessionId": session_id,
+            "targetSessionTitle": session_meta.get("title") or "",
+            "from": sender,
+        }
+        if extra_meta:
+            if extra_meta.get("fromAgent"):
+                task_meta["fromAgent"] = str(extra_meta["fromAgent"])
+            if extra_meta.get("fromSessionId"):
+                task_meta["fromSessionId"] = str(extra_meta["fromSessionId"])
 
         task: dict[str, Any] = {
             "id": task_id,
             "contextId": session_id,
             "history": [user_msg],
             "status": {"state": "TASK_STATE_WORKING", "timestamp": now},
-            "metadata": {
-                "targetAgent": target_agent,
-                "targetSessionId": session_id,
-                "targetSessionTitle": session_meta.get("title") or "",
-                "from": sender,
-            },
+            "metadata": task_meta,
             "_targetAgent": target_agent,
         }
 
@@ -115,7 +209,16 @@ class TaskCoordinator:
             self._tasks[task_id] = task
             self._persist(task)
 
-        delivery = self._wake_target(target_agent, session_id, session_meta, task_id, sender, text)
+        delivery = self._wake_target(
+            target_agent,
+            session_id,
+            session_meta,
+            task_id,
+            sender,
+            text,
+            attachments=attachments,
+            extra_meta=extra_meta,
+        )
         with self._cond:
             task["metadata"]["delivery"] = delivery
             self._persist(task)
@@ -138,6 +241,8 @@ class TaskCoordinator:
         task_id: str,
         sender: str,
         text: str,
+        attachments: list[dict[str, str]] | None = None,
+        extra_meta: dict[str, Any] | None = None,
     ) -> str:
         sdir = session_dir_for(target_agent, session_id)
         atomic_write_json(
@@ -146,7 +251,22 @@ class TaskCoordinator:
         )
 
         if target_agent == "codex":
-            return dispatch_to_codex(session_id, session_meta, task_id, sender, text)
+            meta = extra_meta or {}
+            return dispatch_to_codex(
+                session_id,
+                session_meta,
+                task_id,
+                sender,
+                text,
+                attachments=attachments,
+                model=str(meta.get("model") or ""),
+                effort=str(meta.get("effort") or ""),
+                service_tier=str(meta.get("service_tier") or meta.get("serviceTier") or ""),
+                approval_policy=str(meta.get("approval_policy") or meta.get("approvalPolicy") or ""),
+                sandbox=str(meta.get("sandbox") or ""),
+                delivery_mode=str(meta.get("delivery_mode") or meta.get("deliveryMode") or "steer"),
+                on_turn_end=lambda outcome, detail: self._on_codex_turn_end(task_id, outcome, detail),
+            )
 
         if target_agent == "antigravity":
             if check_irq_armed("antigravity", session_id):
@@ -208,29 +328,96 @@ class TaskCoordinator:
                 if t.get("status", {}).get("state") not in ("TASK_STATE_SUBMITTED", "TASK_STATE_WORKING"):
                     continue
                 first_msg = (t.get("history") or [{}])[0]
-                text = "".join(p.get("text", "") for p in first_msg.get("parts", []) if isinstance(p, dict))
-                pending.append({
+                msg_parts = first_msg.get("parts", [])
+                text = "".join(p.get("text", "") for p in msg_parts if isinstance(p, dict))
+                entry: dict[str, Any] = {
                     "task_id": t["id"],
                     "session_id": t["contextId"],
                     "from": t.get("metadata", {}).get("from", "peer"),
                     "text": text,
                     "timestamp": t.get("status", {}).get("timestamp", ""),
-                })
+                }
+                atts = extract_file_parts(msg_parts)
+                if atts:
+                    entry["attachments"] = atts
+                pending.append(entry)
             pending.sort(key=lambda x: x.get("timestamp") or "")
             return pending
 
-    def complete_task(self, task_id: str, reply_text: str, responder: str = "") -> dict[str, Any]:
+    def _notify_sender_irq(self, task: dict[str, Any], event: str, state: str, responder: str = "") -> None:
+        meta = task.get("metadata") or {}
+        from_agent = str(meta.get("fromAgent") or "")
+        from_sid = str(meta.get("fromSessionId") or "")
+        if not from_agent or not from_sid:
+            return
+        try:
+            sdir = session_dir_for(from_agent, from_sid)
+            atomic_write_json(
+                sdir / "irq.json",
+                {
+                    "event": event,
+                    "taskId": task["id"],
+                    "state": state,
+                    "from": responder or str(task.get("_targetAgent") or "peer"),
+                    "ts": utc_now_iso(),
+                },
+            )
+        except Exception:
+            pass
+
+    def _on_codex_turn_end(self, task_id: str, outcome: str, detail: str) -> None:
+        with self._cond:
+            t = self._tasks.get(task_id)
+            if not t:
+                return
+            t.setdefault("metadata", {})["codexTurnOutcome"] = outcome
+            if detail:
+                t["metadata"]["codexTurnDetail"] = detail
+            if t["status"]["state"] in ("TASK_STATE_SUBMITTED", "TASK_STATE_WORKING"):
+                if outcome in ("failed", "interrupted", "timeout"):
+                    now = utc_now_iso()
+                    err_text = f"Codex turn ended with status={outcome}" + (f": {detail}" if detail else "")
+                    err_msg = {
+                        "messageId": str(uuid.uuid4()),
+                        "contextId": t["contextId"],
+                        "taskId": task_id,
+                        "role": "ROLE_AGENT",
+                        "parts": [{"text": err_text}],
+                    }
+                    t["status"] = {"state": "TASK_STATE_FAILED", "message": err_msg, "timestamp": now}
+                    self._persist(t)
+                    self._cond.notify_all()
+                    self._notify_sender_irq(t, event="task_failed", state="TASK_STATE_FAILED", responder="codex")
+                    return
+                # Turn completed cleanly without calling a2a_reply — record & nudge sender IRQ.
+                t["metadata"]["turnCompletedWithoutReply"] = True
+                self._persist(t)
+                self._cond.notify_all()
+                self._notify_sender_irq(t, event="turn_completed_no_reply", state=t["status"]["state"], responder="codex")
+            else:
+                self._persist(t)
+
+    def complete_task(
+        self,
+        task_id: str,
+        reply_text: str,
+        responder: str = "",
+        file_parts: list[dict[str, Any]] | None = None,
+    ) -> dict[str, Any]:
         with self._cond:
             t = self._tasks.get(task_id)
             if not t:
                 raise KeyError(f"Task {task_id!r} not found")
             now = utc_now_iso()
+            parts: list[dict[str, Any]] = [{"text": reply_text}]
+            if file_parts:
+                parts.extend(file_parts)
             reply_msg: dict[str, Any] = {
                 "messageId": str(uuid.uuid4()),
                 "contextId": t["contextId"],
                 "taskId": task_id,
                 "role": "ROLE_AGENT",
-                "parts": [{"text": reply_text}],
+                "parts": parts,
             }
             if responder:
                 reply_msg["metadata"] = {"responder": responder}
@@ -239,10 +426,11 @@ class TaskCoordinator:
                 {
                     "artifactId": str(uuid.uuid4()),
                     "name": "reply",
-                    "parts": [{"text": reply_text}],
+                    "parts": parts,
                 }
             ]
             t["status"] = {"state": "TASK_STATE_COMPLETED", "message": reply_msg, "timestamp": now}
             self._persist(t)
             self._cond.notify_all()
+            self._notify_sender_irq(t, event="task_completed", state="TASK_STATE_COMPLETED", responder=responder)
             return self._public_task(t)
