@@ -29,7 +29,7 @@ description: "供 Antigravity 在科研与工程探索项目中通过 A2A（`a2a
 
 ## 启动与派发检查清单
 
-1. **绑定项目会话**：创建或复用 `cwd` 指向当前仓库根目录、标题清晰的 Codex 会话。默认不传 `service_tier`（遵循 `~/.codex/config.toml` 标准非 `fast` 档位），仅在用户明确要求赶进度提速时显式传 `service_tier="fast"`；`model` 与 `effort` 同样仅在任务攻坚需要或用户指定时覆写。
+1. **绑定项目会话**：创建或复用 `cwd` 指向当前仓库根目录、标题清晰的 Codex 会话。默认不传 `service_tier`（A2A 默认显式传 `"default"` 标准普通档，不会静默继承宿主机 GUI 的 `priority`/Fast 配置），仅在用户明确要求赶进度提速时显式传 `service_tier="fast"`；`model` 与 `effort` 同样仅在任务攻坚需要或用户指定时覆写。
 2. **派发指令清晰有界**：写明（a）分支与 `HEAD` commit，（b）禁止触碰的路径清单，（c）明确目标与验收口径，（d）期望产出路径及 `a2a_reply` 附件列表，（e）遇歧义/异常立即通过 `a2a_send` 沟通的约定。
 3. **异步派发后立刻挂起 `wait-irq`**：使用 `labflow-a2a wait-irq --agent antigravity --session <my_sid> --task <task_id>` 零 CPU 等待，兼顾响应用户新消息与接听对端中途反问。
 

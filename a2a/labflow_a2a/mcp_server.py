@@ -67,7 +67,7 @@ MCP_TOOLS: list[dict[str, Any]] = [
                 "cwd": {"type": "string", "description": "Working directory filter (or directory for session='new')."},
                 "model": {"type": "string", "description": "Optional Codex model override (e.g. 'gpt-6.2-astra', 'gpt-6.2-sol') for new/cold turns."},
                 "effort": {"type": "string", "description": "Optional Codex reasoning effort override (e.g. 'max', 'high', 'xhigh') for new/cold turns."},
-                "service_tier": {"type": "string", "description": "Optional Codex service tier override (e.g. 'default' for standard speed, 'fast' for priority)."},
+                "service_tier": {"type": "string", "description": "Optional Codex service tier for new/cold/daemon turns: defaults to 'default' (standard speed, independent of host config.toml); pass 'fast' (or 'priority') to accelerate, 'flex', or 'inherit'."},
                 "approval_policy": {"type": "string", "description": "Optional Codex approvalPolicy ('never', 'on-request', 'untrusted'; default 'never' for A2A turns)."},
                 "sandbox": {"type": "string", "description": "Optional Codex sandbox mode ('danger-full-access', 'workspace-write', 'read-only'; default 'danger-full-access')."},
                 "delivery_mode": {

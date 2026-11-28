@@ -29,7 +29,7 @@ Establish clear, non-overlapping ownership on the first handoff so parallel work
 
 ## Session Setup & Briefing Checklist
 
-1. **Bind cleanly to the project**: Create or resume a dedicated Codex session with `cwd` set to the active repository root and a descriptive `title`. Leave `service_tier` unset (standard non-`fast` default from `~/.codex/config.toml`) unless the user explicitly asks to switch to `service_tier="fast"` to accelerate progress; pass explicit `model` or `effort` overrides only when task difficulty or user preference warrants it.
+1. **Bind cleanly to the project**: Create or resume a dedicated Codex session with `cwd` set to the active repository root and a descriptive `title`. Leave `service_tier` unset (A2A defaults explicitly to `"default"` standard speed without silently inheriting a host's `fast`/`priority` GUI config) unless the user explicitly asks to switch to `service_tier="fast"` to accelerate progress; pass explicit `model` or `effort` overrides only when task difficulty or user preference warrants it.
 2. **Write crisp, bounded briefs**: State (a) branch & HEAD commit, (b) strict no-touch paths, (c) exact objectives & acceptance checks, (d) expected output paths and `attachments` to return in `a2a_reply`, and (e) an explicit reminder to ask via `a2a_send` if any assumption breaks.
 3. **Arm `wait-irq` immediately** after async dispatch (`labflow-a2a wait-irq --agent antigravity --session <my_sid> --task <task_id>`) so you stay responsive to both the user and mid-flight questions from Codex at 0% CPU.
 

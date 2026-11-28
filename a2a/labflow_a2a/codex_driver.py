@@ -23,7 +23,16 @@ INLINE_BODY_LIMIT = 12000
 TURN_TIMEOUT_SEC = float(os.environ.get("LABFLOW_A2A_TURN_TIMEOUT_SEC", "14400"))
 DEFAULT_APPROVAL_POLICY = os.environ.get("LABFLOW_A2A_CODEX_APPROVAL_POLICY", "never")
 DEFAULT_SANDBOX_MODE = os.environ.get("LABFLOW_A2A_CODEX_SANDBOX", "danger-full-access")
+DEFAULT_SERVICE_TIER = os.environ.get("LABFLOW_A2A_CODEX_SERVICE_TIER", "default").strip()
 VALID_DELIVERY_MODES = {"steer", "queue", "interrupt"}
+
+
+def _resolve_service_tier(service_tier: str) -> str:
+    """Resolve effective Codex `serviceTier` ('default' standard by default; 'inherit' defers to host config)."""
+    raw = (service_tier or DEFAULT_SERVICE_TIER).strip()
+    if raw.lower() in ("", "inherit", "auto"):
+        return ""
+    return raw
 
 
 def read_codex_desktop_followup_mode() -> str:
@@ -209,10 +218,11 @@ def _launch_queued_followup(item: _QueuedTurn) -> None:
     try:
         proc, send_rpc, wait_id = start_codex_app_server()
         resume_params: dict[str, Any] = {"threadId": item.session_id}
+        eff_tier = _resolve_service_tier(item.service_tier)
         if item.model:
             resume_params["model"] = item.model
-        if item.service_tier:
-            resume_params["serviceTier"] = item.service_tier
+        if eff_tier:
+            resume_params["serviceTier"] = eff_tier
         if item.approval_policy:
             resume_params["approvalPolicy"] = item.approval_policy
         if item.sandbox:
@@ -347,6 +357,7 @@ def drive_app_server_turn_async(
     """Drive `turn/start` to `turn/completed` in a daemon thread with mid-turn steer/interrupt support."""
     eff_approval = approval_policy or DEFAULT_APPROVAL_POLICY
     eff_sandbox = sandbox or DEFAULT_SANDBOX_MODE
+    eff_tier = _resolve_service_tier(service_tier)
     active = _register_active_driver(thread_id, proc)
 
     def _worker() -> None:
@@ -362,8 +373,8 @@ def drive_app_server_turn_async(
                 turn_params["model"] = model
             if effort:
                 turn_params["effort"] = effort
-            if service_tier:
-                turn_params["serviceTier"] = service_tier
+            if eff_tier:
+                turn_params["serviceTier"] = eff_tier
             if eff_approval:
                 turn_params["approvalPolicy"] = eff_approval
             sb_policy = _sandbox_mode_to_turn_policy(eff_sandbox)
@@ -383,7 +394,8 @@ def drive_app_server_turn_async(
                 proc.stdin.flush()
             _log(
                 f"turn/start thread={thread_id[:8]} model={model or 'default'} "
-                f"effort={effort or 'default'} approval={eff_approval} sandbox={eff_sandbox}"
+                f"effort={effort or 'default'} tier={eff_tier or 'inherit'} "
+                f"approval={eff_approval} sandbox={eff_sandbox}"
             )
             reader: _FdLineReader = getattr(proc, "_fd_reader", None) or _FdLineReader(proc.stdout)
             deadline = time.time() + TURN_TIMEOUT_SEC
@@ -499,12 +511,13 @@ def create_new_codex_session(
     proc, send_rpc, wait_id = start_codex_app_server()
     eff_approval = approval_policy or DEFAULT_APPROVAL_POLICY
     eff_sandbox = sandbox or DEFAULT_SANDBOX_MODE
+    eff_tier = _resolve_service_tier(service_tier)
     try:
         start_params: dict[str, Any] = {"cwd": work_dir}
         if model:
             start_params["model"] = model
-        if service_tier:
-            start_params["serviceTier"] = service_tier
+        if eff_tier:
+            start_params["serviceTier"] = eff_tier
         if eff_approval:
             start_params["approvalPolicy"] = eff_approval
         if eff_sandbox:
@@ -557,6 +570,7 @@ def dispatch_to_codex(
     )
     eff_approval = approval_policy or DEFAULT_APPROVAL_POLICY
     eff_sandbox = sandbox or DEFAULT_SANDBOX_MODE
+    eff_tier = _resolve_service_tier(service_tier)
     mode = (delivery_mode or "steer").strip().lower()
     if mode not in VALID_DELIVERY_MODES:
         mode = "steer"
@@ -640,8 +654,8 @@ def dispatch_to_codex(
         resume_params: dict[str, Any] = {"threadId": session_id}
         if model:
             resume_params["model"] = model
-        if service_tier:
-            resume_params["serviceTier"] = service_tier
+        if eff_tier:
+            resume_params["serviceTier"] = eff_tier
         if eff_approval:
             resume_params["approvalPolicy"] = eff_approval
         if eff_sandbox:
