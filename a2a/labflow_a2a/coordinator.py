@@ -221,8 +221,35 @@ class TaskCoordinator:
         )
         with self._cond:
             task["metadata"]["delivery"] = delivery
+            if delivery.endswith("_degraded"):
+                req_mode = str((extra_meta or {}).get("delivery_mode") or (extra_meta or {}).get("deliveryMode") or "steer")
+                task["metadata"]["deliveryDegraded"] = True
+                task["metadata"]["requestedDeliveryMode"] = req_mode
+                task["metadata"]["deliveryWarning"] = (
+                    f"Codex Desktop GUI currently owns this thread's writer lock; "
+                    f"delivery_mode={req_mode!r} fell back to `codex queue` (check Codex Desktop's follow-up bar "
+                    f"to click Steer/引导 immediately, or set [desktop].followUpQueueMode = \"steer\" in ~/.codex/config.toml)."
+                )
             self._persist(task)
 
+        if delivery.endswith("_degraded"):
+            title = session_meta.get("title") or session_id[:8]
+            req_mode = str((extra_meta or {}).get("delivery_mode") or (extra_meta or {}).get("deliveryMode") or "steer")
+            try:
+                subprocess.run(
+                    [
+                        "notify-send",
+                        f"A2A → Codex [{title}] (已入排队条)",
+                        f"delivery_mode={req_mode} 因热桌面端写锁降级为排队；如需立即插话请在 Codex Desktop 点击 引导/Steer",
+                    ],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    timeout=3,
+                )
+            except Exception:
+                pass
+
+        with self._cond:
             if blocking and timeout_sec > 0:
                 deadline = time.time() + timeout_sec
                 while task["status"]["state"] in ("TASK_STATE_SUBMITTED", "TASK_STATE_WORKING"):

@@ -10,6 +10,7 @@ import subprocess
 import sys
 import threading
 import time
+import tomllib
 from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -19,10 +20,23 @@ from .config import build_codex_env, find_codex_binary
 # Inline full natural prose up to 12k chars directly in the Codex chat bubble so humans
 # see clean cross-agent dialogue and Codex avoids an extra `a2a_inbox` round-trip.
 INLINE_BODY_LIMIT = 12000
-TURN_TIMEOUT_SEC = float(os.environ.get("LABFLOW_A2A_TURN_TIMEOUT_SEC", "7200"))
+TURN_TIMEOUT_SEC = float(os.environ.get("LABFLOW_A2A_TURN_TIMEOUT_SEC", "14400"))
 DEFAULT_APPROVAL_POLICY = os.environ.get("LABFLOW_A2A_CODEX_APPROVAL_POLICY", "never")
 DEFAULT_SANDBOX_MODE = os.environ.get("LABFLOW_A2A_CODEX_SANDBOX", "danger-full-access")
 VALID_DELIVERY_MODES = {"steer", "queue", "interrupt"}
+
+
+def read_codex_desktop_followup_mode() -> str:
+    """Read `[desktop].followUpQueueMode` from `~/.codex/config.toml` (read-only)."""
+    cfg_path = pathlib.Path.home() / ".codex" / "config.toml"
+    try:
+        data = tomllib.loads(cfg_path.read_text(encoding="utf-8"))
+        desktop = data.get("desktop")
+        if isinstance(desktop, dict):
+            return str(desktop.get("followUpQueueMode") or "").strip().lower()
+    except Exception:
+        pass
+    return ""
 
 
 def _sandbox_mode_to_turn_policy(sandbox: str) -> dict[str, Any] | None:
@@ -661,8 +675,12 @@ def dispatch_to_codex(
 
     try:
         codex_cli = find_codex_binary(prefer_desktop=True)
+        queue_cmd = [codex_cli, "queue"]
+        if mode in ("steer", "queue"):
+            queue_cmd.extend(["-c", f'desktop.followUpQueueMode="{mode}"'])
+        queue_cmd.extend(["--thread", session_id, "--message", prompt])
         res = subprocess.run(
-            [codex_cli, "queue", "--thread", session_id, "--message", prompt],
+            queue_cmd,
             capture_output=True,
             text=True,
             timeout=15,
@@ -670,7 +688,11 @@ def dispatch_to_codex(
         )
         out = (res.stdout + " " + res.stderr).strip()
         if res.returncode == 0:
-            return "codex_hot_gui_queued"
+            if mode == "interrupt":
+                return "codex_hot_gui_queued_interrupt_degraded"
+            if mode == "steer" and read_codex_desktop_followup_mode() != "steer":
+                return "codex_hot_gui_queued_steer_degraded"
+            return "codex_hot_gui_steered" if mode == "steer" else "codex_hot_gui_queued"
         return f"codex_queue_error: {out[:160]}"
     except Exception as e:
         return f"codex_queue_exception: {e}"

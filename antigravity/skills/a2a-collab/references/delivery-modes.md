@@ -9,7 +9,7 @@ How a message arrives at a Codex session depends on **who currently holds that t
 | **New (`session="new"`)** | `labflow-a2a` creates thread via `thread/start` | Starts initial turn immediately (`codex_new_session_started`) | Same | Same |
 | **Cold / Idle** | Nobody | Resumes via `thread/resume` + `turn/start` (`codex_cold_session_resumed`) | Same | Same |
 | **Active in `labflow-a2a`** | `labflow-a2a`'s `codex app-server --stdio` | Injects immediately into the live turn via official `turn/steer` (`codex_active_turn_steered`) | Enqueues in daemon memory and runs immediately after current turn ends (`codex_daemon_turn_queued`) | Aborts current turn via `turn/interrupt`, waits for clean exit, then starts fresh turn (`codex_active_turn_interrupted_and_started`) |
-| **Hot in Codex Desktop GUI** | ChatGPT / Codex Desktop's own `app-server` | Dispatches via `codex queue --thread <id>` (`codex_hot_gui_queued`); runs immediately if GUI thread is idle, or follows Desktop's `followUpQueueMode` if busy | Same (`codex_hot_gui_queued`) | Same (`codex_hot_gui_queued`; external processes cannot interrupt a GUI-owned writer) |
+| **Hot in Codex Desktop GUI** | ChatGPT / Codex Desktop's own `app-server` | Dispatches via `codex queue --thread <id>`. Runs immediately if GUI thread is idle; if busy, follows `[desktop].followUpQueueMode` in `~/.codex/config.toml` (`"steer"` auto-steers; `"queue"` queues and returns `codex_hot_gui_queued_steer_degraded` + `deliveryDegraded=true`) | Same (`codex_hot_gui_queued`) | Returns `codex_hot_gui_queued_interrupt_degraded` + `deliveryDegraded=true` (external processes cannot interrupt a GUI-owned writer; notify human to click Stop/Steer if urgent) |
 
 ## Practical Guidance
 
