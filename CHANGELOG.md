@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.3.0 - 2026-11-28
+
+- Refactored the cross-platform **`annotation`** skill (byte-for-byte identical across `antigravity/skills/annotation/`, `codex/skills/annotation/`, and `opencode/skills/annotation/`) into a bilingual modular specification (`SKILL.md`, `SKILL_CN.md`, `references/research-latex.md`, `references/engineering-mermaid.md`):
+  - Replaced legacy anti-software-engineering framing and rigid `67%–90%` mechanical line-ratio mandates with a **dual-track semantic-completeness rubric**: LaTeX (`$`/`$$`) for single-step algorithmic/modeling math and fenced Mermaid (`flowchart`, `sequenceDiagram`, `stateDiagram-v2`, `classDiagram`) inside `r"""..."""` docstrings for cross-module software-engineering orchestration, freely combinable within a single module.
+  - Promoted the **three-tier annotation hierarchy** (Google-style `r"""..."""` docstrings, block/section comments, and concise high-signal trailing inline comments) into `SKILL.md`, retired custom tag taxonomies in favor of standard `TODO` / `FIXME` / `NOTE`, and mandated Chinese prose with natural English technical terms and present-tense positive definitions.
+- Updated **`a2a-research-lead`** (`antigravity/skills/a2a-research-lead/{SKILL.md,SKILL_CN.md}`) and `antigravity/rules/AGENTS.md` to establish explicit prose ownership: Antigravity (directly or via native Antigravity subagents) owns all human-facing Chinese prose — Obsidian research notes, documentation, and final code annotation — even on Codex-authored modules.
+- Synchronized `VERSION`, `codex/.codex-plugin/plugin.json`, and `a2a/labflow_a2a/__init__.py` to `2.3.0`.
+
 ## 2.2.0 - 2026-11-25
 
 - Upgraded the `a2a/` workbench transport layer (`labflow-a2a`) for live streaming cross-agent collaboration while preserving strict transport neutrality:

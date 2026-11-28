@@ -19,11 +19,12 @@ Establish clear, non-overlapping ownership on the first handoff so parallel work
 1. **Antigravity (Lead Researcher & Architect)**:
    - Owns problem framing, architectural design, key invariants (physics/math/data contracts), and user disambiguation (`ask_question`).
    - Reviews every non-trivial code diff produced by Codex against architectural boundaries before accepting it.
-   - Owns persistent research records (e.g., Obsidian `Research/` run cards, stage maps, node promotion proposals) exclusively — never delegate vault/notebook authoring to the execution worker unless the user explicitly asks.
+   - Owns **all human-facing prose** exclusively — including persistent research records (Obsidian `Research/` run cards, stage maps, node promotion proposals), project documentation, and **final human-review code annotation (`annotation` skill)**, regardless of whether Antigravity or Codex authored the underlying code. Antigravity may execute annotation passes directly or delegate across its own native Antigravity subagents for speed and consistency, never delegating human-facing prose or note authoring to Codex unless the user explicitly asks.
    - Performs direct inspection of visual, physical, or numerical artifacts (reading rendered images, contact sheets, JSON audits, and diffs) and gates milestone acceptance with the user (Human-in-the-Loop).
 2. **Codex (Autonomous Execution & Verification Partner)**:
    - Executes bounded, well-specified implementation, calibration, data generation, training/benchmarking, and diagnostic tasks in a dedicated project thread (`cwd` anchored to the target repository).
    - Follows explicit write boundaries: touches only in-scope modules, never edits unrelated dirty user files or research-vault docs, and reports exact diffs if a blocking bug requires a minimal source fix.
+   - Keeps inline code comments minimal and strictly technical/contract-focused during implementation rather than authoring heavy Chinese walkthrough commentary or research notes; Antigravity performs the final `annotation` polish pass before user review.
    - Flags ambiguities, unexpected workspace changes, or failing sanity checks mid-flight via `a2a_send` instead of silently improvising ad-hoc workarounds.
 
 ## Session Setup & Briefing Checklist

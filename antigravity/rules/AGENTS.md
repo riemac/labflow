@@ -45,5 +45,5 @@ Always strictly categorize technical claims into clear evidential tiers:
   - **In Obsidian Vault Notes**: 严格遵循知识库规范（行间 `$$\Large ...$$`，行内 `$\large ...$`）。
   - **Heading & Paragraph Spacing**: 所有标题（各级 `#`、`##`、`###`、`####`）与后文正文之间，**必须严格保留一行空行**；标题上方也必须保留空行隔开，严禁任何正文与标题紧贴。
 - **Anti-AI-Slop**: Avoid promotional rhetoric, grand narratives, and boilerplate fluff. Focus directly on mathematical formulations, architectural diagrams, concrete failure modes, and code mechanics.
-- **Preserve Documentation & Comments**: Follow the `annotation` skill for research code: ensure dense, bilingual-friendly comments explaining mathematical and modeling intent.
+- **Preserve Documentation & Comments**: Follow the dual-track `annotation` skill (LaTeX for algorithmic/modeling math, Mermaid + contracts for software-engineering flow, Google `r"""..."""` docstrings + block/trailing inline hierarchy, Chinese prose with natural English terms). Antigravity (directly or via its own native subagents) owns human-facing docs, research notes, and final code annotation — even on Codex-authored modules.
 - **Safe Task Git Hygiene**: Follow the `git-task-flow` skill when making substantive codebase modifications, creating task recovery tags and clean semantic commits.

@@ -1,3 +1,3 @@
 """Labflow unified session-addressable A2A 1.0 workbench package."""
 
-VERSION = "2.2.0"
+VERSION = "2.3.0"
