@@ -1,6 +1,6 @@
 # Labflow Unified A2A 1.0 Workbench Layer
 
-`a2a/` provides a single, zero-dependency, host-portable [A2A 1.0](https://a2a-protocol.org/latest/) transport service (`labflow-a2a`) connecting **Antigravity App** (`127.0.0.1:7778`) and **Codex Desktop App** (`127.0.0.1:7779`) at the **individual conversation/session level**, strictly decoupled from upper-level workflow skills (`a2a-collab`, `a2a-research-lead`).
+`a2a/` provides a single, zero-dependency, host-portable [A2A 1.0](https://a2a-protocol.org/latest/) transport service (`labflow-a2a`) connecting **Antigravity App** (`127.0.0.1:7778`) and **Codex Desktop App** (`127.0.0.1:7779`) at the **individual conversation/session level**, strictly decoupled from upper-level workflow skills (`a2a-collab`, `a2a-research`).
 
 ## Core Design
 

@@ -27,7 +27,8 @@
     "paper-reviewer",
     "paper-editor",
     "stage-driven-research",
-    "a2a-collab"
+    "a2a-collab",
+    "a2a-research"
   ],
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",
