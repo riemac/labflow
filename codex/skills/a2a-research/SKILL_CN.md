@@ -30,6 +30,19 @@ description: "供 Antigravity 与 Codex 双端通过 A2A（`a2a-collab`）开展
 
 ## 两种互补的会话拓扑
 
+```mermaid
+flowchart LR
+    User["用户"] <--> AGY["Antigravity（架构主导 · 独立核验扩散 · 人类文档）"]
+
+    subgraph Codex["Codex Desktop GUI（独立自治 Runtime）"]
+        Exec["会话 1 · 主力执行与共创（项目 cwd · 编码 / 仿真 / 排障 / 思辨）"]
+        Res["会话 2 · 可复用平行调研（隔离上下文 · 过滤外网与上游大仓噪音）"]
+    end
+
+    AGY <-->|"A2A · 背景、steer、技术切磋、FilePart"| Exec
+    AGY <-->|"A2A · 调研议题、提纯线索与一手引用"| Res
+```
+
 按任务性质单用或并发组合两种 GUI 活会话：
 
 1. **主力执行与共创会话**（`cwd` 锚定当前目标仓库）：

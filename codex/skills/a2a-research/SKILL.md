@@ -30,6 +30,19 @@ Establish non-overlapping ownership upfront so both sides can run in parallel cl
 
 ## Two Complementary Session Topologies
 
+```mermaid
+flowchart LR
+    User["User"] <--> AGY["Antigravity (Architect · Independent Verifier · Human Docs)"]
+
+    subgraph Codex["Codex Desktop GUI (Independent Runtimes)"]
+        Exec["Session 1 · Execution & Co-Design (repo cwd · coding, sim, debug, critique)"]
+        Res["Session 2 · Reusable Research (isolated context · noisy web & upstream repos)"]
+    end
+
+    AGY <-->|"A2A · scope, steer, critique, FilePart"| Exec
+    AGY <-->|"A2A · research brief, distilled leads & citations"| Res
+```
+
 Choose (or combine in parallel) whichever live GUI session pattern fits the task:
 
 1. **Execution & Co-Design Thread** (`cwd` anchored to the active repository):
