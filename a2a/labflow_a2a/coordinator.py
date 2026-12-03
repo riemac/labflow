@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 import mimetypes
 import os
@@ -13,7 +14,7 @@ import urllib.parse
 import uuid
 from typing import Any
 
-from .codex_driver import create_new_codex_session, dispatch_to_codex
+from .codex_driver import create_new_codex_session, dispatch_reply_to_codex, dispatch_to_codex
 from .config import atomic_write_json, check_irq_armed, session_dir_for, state_root, utc_now_iso
 from .sessions import resolve_existing_session
 
@@ -83,6 +84,7 @@ class TaskCoordinator:
         self._tasks_dir = state_root() / "tasks"
         self._tasks_dir.mkdir(parents=True, exist_ok=True)
         self._tasks: dict[str, dict[str, Any]] = {}
+        self._blocking_waiters: dict[str, int] = {}
         self._load_existing()
 
     def _load_existing(self) -> None:
@@ -98,7 +100,7 @@ class TaskCoordinator:
         atomic_write_json(self._tasks_dir / f"{task['id']}.json", task)
 
     def _public_task(self, task: dict[str, Any]) -> dict[str, Any]:
-        return {k: v for k, v in task.items() if not k.startswith("_")}
+        return copy.deepcopy({k: v for k, v in task.items() if not k.startswith("_")})
 
     def pending_count(self, agent: str, session_id: str) -> int:
         with self._cond:
@@ -205,60 +207,72 @@ class TaskCoordinator:
             "_targetAgent": target_agent,
         }
 
+        has_blocking_wait = bool(blocking and timeout_sec > 0)
         with self._cond:
             self._tasks[task_id] = task
+            if has_blocking_wait:
+                self._blocking_waiters[task_id] = self._blocking_waiters.get(task_id, 0) + 1
             self._persist(task)
 
-        delivery = self._wake_target(
-            target_agent,
-            session_id,
-            session_meta,
-            task_id,
-            sender,
-            text,
-            attachments=attachments,
-            extra_meta=extra_meta,
-        )
-        with self._cond:
-            task["metadata"]["delivery"] = delivery
+        try:
+            delivery = self._wake_target(
+                target_agent,
+                session_id,
+                session_meta,
+                task_id,
+                sender,
+                text,
+                attachments=attachments,
+                extra_meta=extra_meta,
+            )
+            with self._cond:
+                task["metadata"]["delivery"] = delivery
+                if delivery.endswith("_degraded"):
+                    req_mode = str((extra_meta or {}).get("delivery_mode") or (extra_meta or {}).get("deliveryMode") or "steer")
+                    task["metadata"]["deliveryDegraded"] = True
+                    task["metadata"]["requestedDeliveryMode"] = req_mode
+                    task["metadata"]["deliveryWarning"] = (
+                        f"Codex Desktop GUI currently owns this thread's writer lock; "
+                        f"delivery_mode={req_mode!r} fell back to `codex queue` (check Codex Desktop's follow-up bar "
+                        f"to click Steer/引导 immediately, or set [desktop].followUpQueueMode = \"steer\" in ~/.codex/config.toml)."
+                    )
+                self._persist(task)
+
             if delivery.endswith("_degraded"):
+                title = session_meta.get("title") or session_id[:8]
                 req_mode = str((extra_meta or {}).get("delivery_mode") or (extra_meta or {}).get("deliveryMode") or "steer")
-                task["metadata"]["deliveryDegraded"] = True
-                task["metadata"]["requestedDeliveryMode"] = req_mode
-                task["metadata"]["deliveryWarning"] = (
-                    f"Codex Desktop GUI currently owns this thread's writer lock; "
-                    f"delivery_mode={req_mode!r} fell back to `codex queue` (check Codex Desktop's follow-up bar "
-                    f"to click Steer/引导 immediately, or set [desktop].followUpQueueMode = \"steer\" in ~/.codex/config.toml)."
-                )
-            self._persist(task)
+                try:
+                    subprocess.run(
+                        [
+                            "notify-send",
+                            f"A2A → Codex [{title}] (已入排队条)",
+                            f"delivery_mode={req_mode} 因热桌面端写锁降级为排队；如需立即插话请在 Codex Desktop 点击 引导/Steer",
+                        ],
+                        stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL,
+                        timeout=3,
+                    )
+                except Exception:
+                    pass
 
-        if delivery.endswith("_degraded"):
-            title = session_meta.get("title") or session_id[:8]
-            req_mode = str((extra_meta or {}).get("delivery_mode") or (extra_meta or {}).get("deliveryMode") or "steer")
-            try:
-                subprocess.run(
-                    [
-                        "notify-send",
-                        f"A2A → Codex [{title}] (已入排队条)",
-                        f"delivery_mode={req_mode} 因热桌面端写锁降级为排队；如需立即插话请在 Codex Desktop 点击 引导/Steer",
-                    ],
-                    stdout=subprocess.DEVNULL,
-                    stderr=subprocess.DEVNULL,
-                    timeout=3,
-                )
-            except Exception:
-                pass
+            with self._cond:
+                if has_blocking_wait:
+                    deadline = time.time() + timeout_sec
+                    while task["status"]["state"] in ("TASK_STATE_SUBMITTED", "TASK_STATE_WORKING"):
+                        remaining = deadline - time.time()
+                        if remaining <= 0:
+                            break
+                        self._cond.wait(timeout=remaining)
 
-        with self._cond:
-            if blocking and timeout_sec > 0:
-                deadline = time.time() + timeout_sec
-                while task["status"]["state"] in ("TASK_STATE_SUBMITTED", "TASK_STATE_WORKING"):
-                    remaining = deadline - time.time()
-                    if remaining <= 0:
-                        break
-                    self._cond.wait(timeout=remaining)
-
-            return self._public_task(task)
+                return self._public_task(task)
+        finally:
+            if has_blocking_wait:
+                with self._cond:
+                    cnt = self._blocking_waiters.get(task_id, 0) - 1
+                    if cnt <= 0:
+                        self._blocking_waiters.pop(task_id, None)
+                    else:
+                        self._blocking_waiters[task_id] = cnt
 
     def _wake_target(
         self,
@@ -424,6 +438,34 @@ class TaskCoordinator:
             else:
                 self._persist(t)
 
+    def _push_reply_to_codex_async(
+        self,
+        task_id: str,
+        codex_session_id: str,
+        responder: str,
+        reply_text: str,
+        attachments: list[dict[str, str]],
+    ) -> None:
+        """Steer a completed `a2a_reply` back into a non-blocking Codex sender without holding `_cond`."""
+        def _worker() -> None:
+            try:
+                delivery = dispatch_reply_to_codex(
+                    session_id=codex_session_id,
+                    task_id=task_id,
+                    responder=responder,
+                    reply_text=reply_text,
+                    attachments=attachments,
+                )
+            except Exception as exc:
+                delivery = f"codex_reply_push_error: {exc}"
+            with self._cond:
+                t = self._tasks.get(task_id)
+                if t is not None:
+                    t.setdefault("metadata", {})["replyPushDelivery"] = delivery
+                    self._persist(t)
+
+        threading.Thread(target=_worker, daemon=True).start()
+
     def complete_task(
         self,
         task_id: str,
@@ -431,10 +473,13 @@ class TaskCoordinator:
         responder: str = "",
         file_parts: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
+        push_args: tuple[str, str, str, str, list[dict[str, str]]] | None = None
         with self._cond:
             t = self._tasks.get(task_id)
             if not t:
                 raise KeyError(f"Task {task_id!r} not found")
+            prev_state = (t.get("status") or {}).get("state", "")
+            had_blocking_waiter = self._blocking_waiters.get(task_id, 0) > 0
             now = utc_now_iso()
             parts: list[dict[str, Any]] = [{"text": reply_text}]
             if file_parts:
@@ -457,7 +502,23 @@ class TaskCoordinator:
                 }
             ]
             t["status"] = {"state": "TASK_STATE_COMPLETED", "message": reply_msg, "timestamp": now}
+            meta = t.setdefault("metadata", {})
+            from_agent = str(meta.get("fromAgent") or "")
+            from_sid = str(meta.get("fromSessionId") or "")
+            eff_responder = responder or str(t.get("_targetAgent") or "peer")
+            if (
+                prev_state in ("TASK_STATE_SUBMITTED", "TASK_STATE_WORKING")
+                and not had_blocking_waiter
+                and from_agent == "codex"
+                and from_sid
+            ):
+                meta["replyPushDelivery"] = "dispatching"
+                push_args = (task_id, from_sid, eff_responder, reply_text, extract_file_parts(parts))
             self._persist(t)
             self._cond.notify_all()
             self._notify_sender_irq(t, event="task_completed", state="TASK_STATE_COMPLETED", responder=responder)
-            return self._public_task(t)
+            public_task = self._public_task(t)
+
+        if push_args is not None:
+            self._push_reply_to_codex_async(*push_args)
+        return public_task

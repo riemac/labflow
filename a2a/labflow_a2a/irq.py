@@ -25,8 +25,34 @@ IN_CREATE = 0x00000100
 TERMINAL_TASK_STATES = {"TASK_STATE_COMPLETED", "TASK_STATE_FAILED", "TASK_STATE_CANCELED"}
 
 
-def run_wait_irq(agent: str, session_spec: str, timeout_sec: float, task_id: str = "") -> int:
-    """Block with 0% CPU via Linux inotify until an inbound A2A task arrives or tracked task completes."""
+def normalize_task_ids(task_id: str = "", task_ids: list[str] | None = None) -> list[str]:
+    """Flatten repeatable or comma-separated `--task` values into a deduplicated ordered list."""
+    raw_items: list[str] = []
+    if task_id:
+        raw_items.append(task_id)
+    if task_ids:
+        raw_items.extend(task_ids)
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in raw_items:
+        for part in str(item).split(","):
+            tid = part.strip()
+            if tid and tid not in seen:
+                seen.add(tid)
+                out.append(tid)
+    return out
+
+
+def run_wait_irq(
+    agent: str,
+    session_spec: str,
+    timeout_sec: float,
+    task_id: str = "",
+    task_ids: list[str] | None = None,
+) -> int:
+    """Block with 0% CPU via Linux inotify until an inbound A2A task arrives or any tracked task completes."""
+    tracked_ids = normalize_task_ids(task_id=task_id, task_ids=task_ids)
+
     if session_spec in ("auto", ""):
         sid = detect_self_session_id(agent)
         if not sid:
@@ -48,17 +74,17 @@ def run_wait_irq(agent: str, session_spec: str, timeout_sec: float, task_id: str
         qs = urllib.parse.urlencode({"agent": agent, "session_id": sid})
         return http_json("GET", f"{control_url}/internal/inbox?{qs}", timeout=5.0).get("inbox", [])
 
-    def fetch_tracked_task() -> dict[str, Any] | None:
-        if not task_id:
-            return None
-        try:
-            t = http_json("GET", f"{control_url}/tasks/{urllib.parse.quote(task_id)}", timeout=5.0)
-            state = (t.get("status") or {}).get("state", "")
-            meta = t.get("metadata") or {}
-            if state in TERMINAL_TASK_STATES or meta.get("turnCompletedWithoutReply"):
-                return t
-        except Exception:
-            pass
+    def fetch_tracked_task() -> tuple[dict[str, Any], list[str]] | None:
+        for tid in tracked_ids:
+            try:
+                t = http_json("GET", f"{control_url}/tasks/{urllib.parse.quote(tid)}", timeout=5.0)
+                state = (t.get("status") or {}).get("state", "")
+                meta = t.get("metadata") or {}
+                if state in TERMINAL_TASK_STATES or meta.get("turnCompletedWithoutReply"):
+                    remaining = [x for x in tracked_ids if x != tid]
+                    return t, remaining
+            except Exception:
+                continue
         return None
 
     # Arm inotify BEFORE checking pending inbox so no arrival can slip through the window.
@@ -73,7 +99,16 @@ def run_wait_irq(agent: str, session_spec: str, timeout_sec: float, task_id: str
                 ctypes.c_uint32(IN_CLOSE_WRITE | IN_MOVED_TO | IN_CREATE),
             )
 
-    atomic_write_json(armed_file, {"pid": os.getpid(), "session_id": sid, "task_id": task_id, "armed_at": utc_now_iso()})
+    atomic_write_json(
+        armed_file,
+        {
+            "pid": os.getpid(),
+            "session_id": sid,
+            "task_id": tracked_ids[0] if tracked_ids else "",
+            "task_ids": tracked_ids,
+            "armed_at": utc_now_iso(),
+        },
+    )
 
     def _cleanup(*_args: Any) -> None:
         armed_file.unlink(missing_ok=True)
@@ -86,11 +121,22 @@ def run_wait_irq(agent: str, session_spec: str, timeout_sec: float, task_id: str
     signal.signal(signal.SIGINT, lambda _s, _f: (_cleanup(), sys.exit(130)))
     signal.signal(signal.SIGTERM, lambda _s, _f: (_cleanup(), sys.exit(143)))
 
+    def _emit_task_done(done_task: dict[str, Any], remaining: list[str]) -> int:
+        payload: dict[str, Any] = {
+            "event": "task_done",
+            "agent": agent,
+            "session_id": sid,
+            "task": done_task,
+        }
+        if remaining:
+            payload["remaining_task_ids"] = remaining
+        print(json.dumps(payload, ensure_ascii=False, indent=2))
+        return 0
+
     try:
-        done_task = fetch_tracked_task()
-        if done_task is not None:
-            print(json.dumps({"event": "task_done", "agent": agent, "session_id": sid, "task": done_task}, ensure_ascii=False, indent=2))
-            return 0
+        done_pair = fetch_tracked_task()
+        if done_pair is not None:
+            return _emit_task_done(*done_pair)
         pending = fetch_pending()
         if pending:
             print(json.dumps({"event": "inbound_task", "agent": agent, "session_id": sid, "inbox": pending}, ensure_ascii=False, indent=2))
@@ -100,7 +146,7 @@ def run_wait_irq(agent: str, session_spec: str, timeout_sec: float, task_id: str
         while True:
             wait_s = None if deadline is None else max(0.0, deadline - time.time())
             if wait_s is not None and wait_s <= 0:
-                print(json.dumps({"event": "timeout", "agent": agent, "session_id": sid, "task_id": task_id}, ensure_ascii=False))
+                print(json.dumps({"event": "timeout", "agent": agent, "session_id": sid, "task_ids": tracked_ids}, ensure_ascii=False))
                 return 0
 
             if inotify_fd >= 0:
@@ -113,10 +159,9 @@ def run_wait_irq(agent: str, session_spec: str, timeout_sec: float, task_id: str
             else:
                 time.sleep(min(1.0, wait_s if wait_s is not None else 1.0))
 
-            done_task = fetch_tracked_task()
-            if done_task is not None:
-                print(json.dumps({"event": "task_done", "agent": agent, "session_id": sid, "task": done_task}, ensure_ascii=False, indent=2))
-                return 0
+            done_pair = fetch_tracked_task()
+            if done_pair is not None:
+                return _emit_task_done(*done_pair)
             pending = fetch_pending()
             if pending:
                 print(json.dumps({"event": "inbound_task", "agent": agent, "session_id": sid, "inbox": pending}, ensure_ascii=False, indent=2))

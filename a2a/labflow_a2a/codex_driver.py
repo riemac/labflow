@@ -1,7 +1,8 @@
-"""Codex Desktop app-server driver (hot/cold/new/active state machine with steer/queue/interrupt)."""
+"""Codex Desktop app-server driver (hot/cold/new/active state machine with steer/interrupt)."""
 
 from __future__ import annotations
 
+import atexit
 import json
 import os
 import pathlib
@@ -11,7 +12,6 @@ import sys
 import threading
 import time
 import tomllib
-from collections import deque
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
@@ -20,11 +20,12 @@ from .config import build_codex_env, find_codex_binary
 # Inline full natural prose up to 12k chars directly in the Codex chat bubble so humans
 # see clean cross-agent dialogue and Codex avoids an extra `a2a_inbox` round-trip.
 INLINE_BODY_LIMIT = 12000
-TURN_TIMEOUT_SEC = float(os.environ.get("LABFLOW_A2A_TURN_TIMEOUT_SEC", "14400"))
+TURN_TIMEOUT_SEC = float(os.environ.get("LABFLOW_A2A_TURN_TIMEOUT_SEC", "28800"))
+IDLE_KEEPALIVE_SEC = float(os.environ.get("LABFLOW_A2A_CODEX_IDLE_KEEPALIVE_SEC", "1800"))
 DEFAULT_APPROVAL_POLICY = os.environ.get("LABFLOW_A2A_CODEX_APPROVAL_POLICY", "never")
 DEFAULT_SANDBOX_MODE = os.environ.get("LABFLOW_A2A_CODEX_SANDBOX", "danger-full-access")
 DEFAULT_SERVICE_TIER = os.environ.get("LABFLOW_A2A_CODEX_SERVICE_TIER", "default").strip()
-VALID_DELIVERY_MODES = {"steer", "queue", "interrupt"}
+VALID_DELIVERY_MODES = {"steer", "interrupt"}
 
 
 def _resolve_service_tier(service_tier: str) -> str:
@@ -160,21 +161,108 @@ class _ActiveTurn:
             ev.set()
 
 
-@dataclass
-class _QueuedTurn:
-    session_id: str
-    prompt: str
-    model: str
-    effort: str
-    service_tier: str
-    approval_policy: str
-    sandbox: str
-    on_turn_end: Callable[[str, str], None] | None
-
-
 _ACTIVE_LOCK = threading.Lock()
 _ACTIVE_DRIVERS: dict[str, _ActiveTurn] = {}
-_PENDING_QUEUES: dict[str, deque[_QueuedTurn]] = {}
+_IDLE_DRIVERS: dict[str, tuple[subprocess.Popen[str], float, int, threading.Timer | None]] = {}
+
+
+def _terminate_proc(proc: subprocess.Popen[str]) -> None:
+    try:
+        if proc.poll() is None:
+            proc.terminate()
+            proc.wait(timeout=3)
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
+def _finish_active_driver(
+    thread_id: str,
+    active: _ActiveTurn,
+    *,
+    keep_alive: bool,
+    next_rpc_id: int,
+) -> None:
+    """Atomically transition an active driver either into `_IDLE_DRIVERS` or to shutdown."""
+    proc = active.proc
+    old_victim: subprocess.Popen[str] | None = None
+    timer: threading.Timer | None = None
+    parked = False
+
+    if keep_alive and IDLE_KEEPALIVE_SEC > 0 and proc.poll() is None:
+        expires_at = time.time() + IDLE_KEEPALIVE_SEC
+
+        def _expire() -> None:
+            victim: subprocess.Popen[str] | None = None
+            with _ACTIVE_LOCK:
+                entry = _IDLE_DRIVERS.get(thread_id)
+                if entry is not None and entry[0] is proc:
+                    _IDLE_DRIVERS.pop(thread_id, None)
+                    victim = proc
+            if victim is not None:
+                _log(f"idle keepalive expired thread={thread_id[:8]}; releasing app-server")
+                _terminate_proc(victim)
+
+        timer = threading.Timer(IDLE_KEEPALIVE_SEC, _expire)
+        timer.daemon = True
+        with _ACTIVE_LOCK:
+            if _ACTIVE_DRIVERS.get(thread_id) is active:
+                _ACTIVE_DRIVERS.pop(thread_id, None)
+            prev = _IDLE_DRIVERS.pop(thread_id, None)
+            if prev is not None:
+                if prev[3] is not None:
+                    prev[3].cancel()
+                if prev[0] is not proc:
+                    old_victim = prev[0]
+            _IDLE_DRIVERS[thread_id] = (proc, expires_at, next_rpc_id, timer)
+            parked = True
+    else:
+        with _ACTIVE_LOCK:
+            if _ACTIVE_DRIVERS.get(thread_id) is active:
+                _ACTIVE_DRIVERS.pop(thread_id, None)
+
+    active.fail_all_pending("active turn ended")
+    active.done_event.set()
+
+    if parked and timer is not None:
+        timer.start()
+        _log(f"parked idle app-server thread={thread_id[:8]} keepalive={IDLE_KEEPALIVE_SEC:.0f}s")
+    else:
+        _terminate_proc(proc)
+    if old_victim is not None:
+        _terminate_proc(old_victim)
+
+
+def _pop_idle_driver(thread_id: str) -> tuple[subprocess.Popen[str], int] | None:
+    """Claim and return a live idle app-server for `thread_id`, if present and unexpired."""
+    victim: subprocess.Popen[str] | None = None
+    with _ACTIVE_LOCK:
+        entry = _IDLE_DRIVERS.pop(thread_id, None)
+    if entry is None:
+        return None
+    proc, expires_at, next_rpc_id, timer = entry
+    if timer is not None:
+        timer.cancel()
+    if proc.poll() is not None or time.time() >= expires_at:
+        victim = proc
+        _terminate_proc(victim)
+        return None
+    return proc, next_rpc_id
+
+
+def _shutdown_all_idle_drivers() -> None:
+    with _ACTIVE_LOCK:
+        entries = list(_IDLE_DRIVERS.values())
+        _IDLE_DRIVERS.clear()
+    for proc, _exp, _rid, timer in entries:
+        if timer is not None:
+            timer.cancel()
+        _terminate_proc(proc)
+
+
+atexit.register(_shutdown_all_idle_drivers)
 
 
 def _register_active_driver(thread_id: str, proc: subprocess.Popen[str]) -> _ActiveTurn:
@@ -189,67 +277,12 @@ def _get_active_driver(thread_id: str) -> _ActiveTurn | None:
         return _ACTIVE_DRIVERS.get(thread_id)
 
 
-def _release_and_pop_next(thread_id: str, active: _ActiveTurn) -> _QueuedTurn | None:
+def _release_active_driver(thread_id: str, active: _ActiveTurn) -> None:
     active.done_event.set()
     active.fail_all_pending("active turn ended")
     with _ACTIVE_LOCK:
         if _ACTIVE_DRIVERS.get(thread_id) is active:
             _ACTIVE_DRIVERS.pop(thread_id, None)
-        q = _PENDING_QUEUES.get(thread_id)
-        if q:
-            nxt = q.popleft()
-            if not q:
-                _PENDING_QUEUES.pop(thread_id, None)
-            return nxt
-    return None
-
-
-def _try_enqueue_for_active(thread_id: str, expected: _ActiveTurn, item: _QueuedTurn) -> bool:
-    """Atomically enqueue `item` only if `expected` is still the active driver."""
-    with _ACTIVE_LOCK:
-        if _ACTIVE_DRIVERS.get(thread_id) is not expected:
-            return False
-        _PENDING_QUEUES.setdefault(thread_id, deque()).append(item)
-        return True
-
-
-def _launch_queued_followup(item: _QueuedTurn) -> None:
-    """Resume a cold thread in the background to execute a daemon-queued follow-up turn."""
-    try:
-        proc, send_rpc, wait_id = start_codex_app_server()
-        resume_params: dict[str, Any] = {"threadId": item.session_id}
-        eff_tier = _resolve_service_tier(item.service_tier)
-        if item.model:
-            resume_params["model"] = item.model
-        if eff_tier:
-            resume_params["serviceTier"] = eff_tier
-        if item.approval_policy:
-            resume_params["approvalPolicy"] = item.approval_policy
-        if item.sandbox:
-            resume_params["sandbox"] = item.sandbox
-        send_rpc({"jsonrpc": "2.0", "id": 2, "method": "thread/resume", "params": resume_params})
-        resp = wait_id(2, timeout_s=12.0)
-        if "error" in resp:
-            proc.terminate()
-            _log(f"queued follow-up resume failed for {item.session_id[:8]}: {resp['error']}")
-            if item.on_turn_end:
-                item.on_turn_end("failed", f"queued resume error: {resp['error']}")
-            return
-        drive_app_server_turn_async(
-            proc,
-            item.session_id,
-            item.prompt,
-            model=item.model,
-            effort=item.effort,
-            service_tier=item.service_tier,
-            approval_policy=item.approval_policy,
-            sandbox=item.sandbox,
-            on_turn_end=item.on_turn_end,
-        )
-    except Exception as exc:
-        _log(f"queued follow-up exception for {item.session_id[:8]}: {exc}")
-        if item.on_turn_end:
-            item.on_turn_end("failed", f"queued follow-up exception: {exc}")
 
 
 def format_attachments_block(attachments: list[dict[str, str]] | None) -> str:
@@ -286,6 +319,33 @@ def format_natural_inbound_message(
     footer = (
         f"(via A2A from {sender} · 完整正文请调用 `a2a_inbox(session='{session_id}')` 读取，"
         f"完成后请调用 `a2a_reply(task_id='{task_id}', text=..., attachments=[...])` 回传结果)"
+    )
+    parts = [p for p in (preview, att_block) if p]
+    return "\n\n".join(parts) + f"\n\n---\n{footer}"
+
+
+def format_reply_push_message(
+    reply_text: str,
+    responder: str,
+    task_id: str,
+    attachments: list[dict[str, str]] | None = None,
+) -> str:
+    """Format a live-pushed peer reply so Codex receives it directly without triggering a reply loop."""
+    body = reply_text.strip()
+    att_block = format_attachments_block(attachments)
+    if len(body) <= INLINE_BODY_LIMIT:
+        footer = (
+            f"(via A2A reply from {responder} for task {task_id[:8]} · "
+            "这是对方对你此前发出消息的直接回复，已实时送达，无需再次调用 `a2a_reply`)"
+        )
+        parts = [p for p in (body, att_block) if p]
+        return "\n\n".join(parts) + f"\n\n---\n{footer}"
+
+    preview = body[:1000].rstrip() + "\n...(回复正文较长已截断)..."
+    footer = (
+        f"(via A2A reply from {responder} for task {task_id[:8]} · "
+        f"完整回复可调用 `a2a_get_task(agent='{responder}', task_id='{task_id}')` 读取；"
+        "这是对方对你此前发出消息的直接回复，无需再次调用 `a2a_reply`)"
     )
     parts = [p for p in (preview, att_block) if p]
     return "\n\n".join(parts) + f"\n\n---\n{footer}"
@@ -353,16 +413,19 @@ def drive_app_server_turn_async(
     approval_policy: str = "",
     sandbox: str = "",
     on_turn_end: Callable[[str, str], None] | None = None,
+    start_rpc_id: int = 3,
 ) -> None:
     """Drive `turn/start` to `turn/completed` in a daemon thread with mid-turn steer/interrupt support."""
     eff_approval = approval_policy or DEFAULT_APPROVAL_POLICY
     eff_sandbox = sandbox or DEFAULT_SANDBOX_MODE
     eff_tier = _resolve_service_tier(service_tier)
     active = _register_active_driver(thread_id, proc)
+    active.next_rpc_id = max(active.next_rpc_id, start_rpc_id + 100)
 
     def _worker() -> None:
         outcome = "completed"
         detail = ""
+        completed = False
         try:
             assert proc.stdin and proc.stdout
             turn_params: dict[str, Any] = {
@@ -385,7 +448,7 @@ def drive_app_server_turn_async(
                 proc.stdin.write(
                     json.dumps({
                         "jsonrpc": "2.0",
-                        "id": 3,
+                        "id": start_rpc_id,
                         "method": "turn/start",
                         "params": turn_params,
                     })
@@ -393,13 +456,13 @@ def drive_app_server_turn_async(
                 )
                 proc.stdin.flush()
             _log(
-                f"turn/start thread={thread_id[:8]} model={model or 'default'} "
+                f"turn/start thread={thread_id[:8]} rpc_id={start_rpc_id} model={model or 'default'} "
                 f"effort={effort or 'default'} tier={eff_tier or 'inherit'} "
                 f"approval={eff_approval} sandbox={eff_sandbox}"
             )
             reader: _FdLineReader = getattr(proc, "_fd_reader", None) or _FdLineReader(proc.stdout)
+            setattr(proc, "_fd_reader", reader)
             deadline = time.time() + TURN_TIMEOUT_SEC
-            completed = False
             while time.time() < deadline:
                 line = reader.readline(max(0.2, min(5.0, deadline - time.time())))
                 if line is None:
@@ -418,7 +481,7 @@ def drive_app_server_turn_async(
                     continue
                 if "method" not in obj and active.resolve_rpc(obj):
                     continue
-                if obj.get("id") == 3:
+                if obj.get("id") == start_rpc_id:
                     if "error" in obj:
                         outcome = "failed"
                         detail = f"turn/start RPC error: {obj['error']}"
@@ -480,19 +543,18 @@ def drive_app_server_turn_async(
             detail = f"driver exception: {exc}"
             _log(f"thread={thread_id[:8]} {detail}")
         finally:
-            try:
-                proc.terminate()
-                proc.wait(timeout=3)
-            except Exception:
-                proc.kill()
-            next_queued = _release_and_pop_next(thread_id, active)
+            keep_alive = completed and outcome == "completed"
+            _finish_active_driver(
+                thread_id,
+                active,
+                keep_alive=keep_alive,
+                next_rpc_id=max(active.next_rpc_id + 1, start_rpc_id + 10),
+            )
             if on_turn_end is not None:
                 try:
                     on_turn_end(outcome, detail)
                 except Exception as cb_exc:
                     _log(f"on_turn_end callback error: {cb_exc}")
-            if next_queued is not None:
-                threading.Thread(target=_launch_queued_followup, args=(next_queued,), daemon=True).start()
 
     threading.Thread(target=_worker, daemon=True).start()
 
@@ -545,13 +607,10 @@ def create_new_codex_session(
         raise
 
 
-def dispatch_to_codex(
+def _deliver_prompt_to_codex(
     session_id: str,
-    session_meta: dict[str, Any],
-    task_id: str,
-    sender: str,
-    text: str,
-    attachments: list[dict[str, str]] | None = None,
+    prompt: str,
+    session_meta: dict[str, Any] | None = None,
     model: str = "",
     effort: str = "",
     service_tier: str = "",
@@ -560,14 +619,7 @@ def dispatch_to_codex(
     delivery_mode: str = "steer",
     on_turn_end: Callable[[str, str], None] | None = None,
 ) -> str:
-    """Deliver an A2A message to a new, active-daemon (steer/queue/interrupt), cold, or hot GUI Codex session."""
-    prompt = format_natural_inbound_message(
-        text=text,
-        sender=sender,
-        task_id=task_id,
-        session_id=session_id,
-        attachments=attachments,
-    )
+    """Deliver a formatted prompt to a new, active-daemon (steer/interrupt), cold, or hot GUI Codex session."""
     eff_approval = approval_policy or DEFAULT_APPROVAL_POLICY
     eff_sandbox = sandbox or DEFAULT_SANDBOX_MODE
     eff_tier = _resolve_service_tier(service_tier)
@@ -575,7 +627,7 @@ def dispatch_to_codex(
     if mode not in VALID_DELIVERY_MODES:
         mode = "steer"
 
-    new_proc: subprocess.Popen[str] | None = session_meta.pop("_new_proc", None)
+    new_proc: subprocess.Popen[str] | None = (session_meta or {}).pop("_new_proc", None)
     if new_proc is not None:
         drive_app_server_turn_async(
             new_proc,
@@ -630,24 +682,27 @@ def dispatch_to_codex(
                 except Exception as exc:
                     _log(f"turn/interrupt exception for {session_id[:8]}: {exc}")
             active.done_event.wait(timeout=20.0)
-        elif mode == "queue":
-            queued_item = _QueuedTurn(
-                session_id=session_id,
-                prompt=prompt,
-                model=model,
-                effort=effort,
-                service_tier=service_tier,
-                approval_policy=eff_approval,
-                sandbox=eff_sandbox,
-                on_turn_end=on_turn_end,
-            )
-            if _try_enqueue_for_active(session_id, active, queued_item):
-                _log(f"queued follow-up behind active daemon turn thread={session_id[:8]}")
-                return "codex_daemon_turn_queued"
+
+    idle = _pop_idle_driver(session_id)
+    if idle is not None:
+        idle_proc, next_rpc_id = idle
+        drive_app_server_turn_async(
+            idle_proc,
+            session_id,
+            prompt,
+            model=model,
+            effort=effort,
+            service_tier=service_tier,
+            approval_policy=eff_approval,
+            sandbox=eff_sandbox,
+            on_turn_end=on_turn_end,
+            start_rpc_id=next_rpc_id,
+        )
+        return "codex_active_turn_interrupted_and_started" if interrupted_prior else "codex_idle_driver_reused"
 
     # Probe `thread/resume`:
-    #   - Succeeds -> thread is COLD; keep `app-server` open for the full turn.
-    #   - Errors with `already has an active writer` -> thread is HOT in Codex Desktop; use `codex queue`.
+    #   - Succeeds -> thread is COLD; keep `app-server` open for the full turn (and idle keepalive).
+    #   - Errors with `already has an active writer` -> thread is HOT in Codex Desktop; fall back to `codex queue`.
     probe_proc: subprocess.Popen[str] | None = None
     try:
         probe_proc, send_rpc, wait_id = start_codex_app_server()
@@ -690,8 +745,8 @@ def dispatch_to_codex(
     try:
         codex_cli = find_codex_binary(prefer_desktop=True)
         queue_cmd = [codex_cli, "queue"]
-        if mode in ("steer", "queue"):
-            queue_cmd.extend(["-c", f'desktop.followUpQueueMode="{mode}"'])
+        if mode == "steer":
+            queue_cmd.extend(["-c", 'desktop.followUpQueueMode="steer"'])
         queue_cmd.extend(["--thread", session_id, "--message", prompt])
         res = subprocess.run(
             queue_cmd,
@@ -704,9 +759,70 @@ def dispatch_to_codex(
         if res.returncode == 0:
             if mode == "interrupt":
                 return "codex_hot_gui_queued_interrupt_degraded"
-            if mode == "steer" and read_codex_desktop_followup_mode() != "steer":
-                return "codex_hot_gui_queued_steer_degraded"
-            return "codex_hot_gui_steered" if mode == "steer" else "codex_hot_gui_queued"
+            # Note: `codex queue` starts immediately when the GUI thread is idle,
+            # but enqueues in Codex Desktop's follow-up bar when the GUI thread is busy
+            # (even if `[desktop].followUpQueueMode = "steer"` is configured).
+            return "codex_hot_gui_queued"
         return f"codex_queue_error: {out[:160]}"
     except Exception as e:
         return f"codex_queue_exception: {e}"
+
+
+def dispatch_to_codex(
+    session_id: str,
+    session_meta: dict[str, Any],
+    task_id: str,
+    sender: str,
+    text: str,
+    attachments: list[dict[str, str]] | None = None,
+    model: str = "",
+    effort: str = "",
+    service_tier: str = "",
+    approval_policy: str = "",
+    sandbox: str = "",
+    delivery_mode: str = "steer",
+    on_turn_end: Callable[[str, str], None] | None = None,
+) -> str:
+    """Deliver an inbound A2A task message to a Codex session (`steer` or `interrupt`)."""
+    prompt = format_natural_inbound_message(
+        text=text,
+        sender=sender,
+        task_id=task_id,
+        session_id=session_id,
+        attachments=attachments,
+    )
+    return _deliver_prompt_to_codex(
+        session_id=session_id,
+        prompt=prompt,
+        session_meta=session_meta,
+        model=model,
+        effort=effort,
+        service_tier=service_tier,
+        approval_policy=approval_policy,
+        sandbox=sandbox,
+        delivery_mode=delivery_mode,
+        on_turn_end=on_turn_end,
+    )
+
+
+def dispatch_reply_to_codex(
+    session_id: str,
+    task_id: str,
+    responder: str,
+    reply_text: str,
+    attachments: list[dict[str, str]] | None = None,
+) -> str:
+    """Live-steer a completed `a2a_reply` back into a non-blocking Codex sender session."""
+    prompt = format_reply_push_message(
+        reply_text=reply_text,
+        responder=responder,
+        task_id=task_id,
+        attachments=attachments,
+    )
+    return _deliver_prompt_to_codex(
+        session_id=session_id,
+        prompt=prompt,
+        session_meta=None,
+        delivery_mode="steer",
+        on_turn_end=None,
+    )

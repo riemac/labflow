@@ -20,10 +20,15 @@ def main(argv: list[str] | None = None) -> int:
     p_mcp = sub.add_parser("mcp", help="Run stdio MCP server")
     p_mcp.add_argument("--self", dest="self_agent", choices=["antigravity", "codex"], required=True)
 
-    p_irq = sub.add_parser("wait-irq", help="Block with 0% CPU until an inbound A2A message arrives or tracked task completes")
+    p_irq = sub.add_parser("wait-irq", help="Block with 0% CPU until an inbound A2A message arrives or any tracked task completes")
     p_irq.add_argument("--agent", choices=["antigravity", "codex"], default="antigravity")
     p_irq.add_argument("--session", default="auto", help="Session UUID, title substring, or 'auto'")
-    p_irq.add_argument("--task", default="", help="Optional outbound task_id to wake on when completed/failed")
+    p_irq.add_argument(
+        "--task",
+        action="append",
+        default=[],
+        help="Optional outbound task_id(s) to wake on when completed/failed (repeatable or comma-separated)",
+    )
     p_irq.add_argument("--timeout", type=float, default=0.0, help="Optional timeout in seconds (0 = wait indefinitely)")
 
     sub.add_parser("version", help="Print version")
@@ -37,5 +42,5 @@ def main(argv: list[str] | None = None) -> int:
     if args.cmd == "mcp":
         return run_mcp(args.self_agent)
     if args.cmd == "wait-irq":
-        return run_wait_irq(args.agent, args.session, args.timeout, task_id=args.task)
+        return run_wait_irq(args.agent, args.session, args.timeout, task_ids=args.task)
     return 2

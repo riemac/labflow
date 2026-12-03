@@ -72,12 +72,12 @@ MCP_TOOLS: list[dict[str, Any]] = [
                 "sandbox": {"type": "string", "description": "Optional Codex sandbox mode ('danger-full-access', 'workspace-write', 'read-only'; default 'danger-full-access')."},
                 "delivery_mode": {
                     "type": "string",
-                    "enum": ["steer", "queue", "interrupt"],
+                    "enum": ["steer", "interrupt"],
                     "default": "steer",
-                    "description": "How to deliver to an active daemon-driven Codex turn: 'steer' (default, immediate mid-turn turn/steer), 'queue' (run after current turn), or 'interrupt' (turn/interrupt then start fresh turn).",
+                    "description": "How to deliver to an active daemon-driven Codex turn: 'steer' (default, immediate live mid-turn turn/steer) or 'interrupt' (turn/interrupt then start a fresh turn).",
                 },
                 "title": {"type": "string", "description": "Optional sidebar thread title when creating a new Codex session (session='new')."},
-                "blocking": {"type": "boolean", "default": True, "description": "Wait for the target session's reply."},
+                "blocking": {"type": "boolean", "default": True, "description": "Wait for the target session's reply. When False from Antigravity, immediately arm `labflow-a2a wait-irq` as a background command so the reply wakes you automatically."},
                 "timeout_sec": {"type": "number", "default": 90, "description": "Max seconds to wait before returning WORKING task_id."},
             },
             "required": ["agent", "text"],
@@ -111,7 +111,7 @@ MCP_TOOLS: list[dict[str, Any]] = [
     },
     {
         "name": "a2a_reply",
-        "description": "Complete an inbound A2A task with your reply text, immediately unblocking the waiting sender.",
+        "description": "Complete an inbound A2A task with your reply text, immediately unblocking a waiting sender, waking Antigravity's `wait-irq`, or live-steering the reply straight back into a non-blocking Codex session.",
         "inputSchema": {
             "type": "object",
             "properties": {
@@ -224,7 +224,20 @@ def handle_mcp_tool(self_agent: str, name: str, args: dict[str, Any]) -> Any:
         resp = http_json("POST", f"{url}/", payload=rpc_req, timeout=max(10.0, timeout_sec + 15.0))
         if "error" in resp:
             raise RuntimeError(resp["error"].get("message") or str(resp["error"]))
-        return resp.get("result", {}).get("task", resp.get("result"))
+        result = resp.get("result", {}).get("task", resp.get("result"))
+        if (
+            self_agent == "antigravity"
+            and self_sid
+            and isinstance(result, dict)
+            and (result.get("status") or {}).get("state") in ("TASK_STATE_SUBMITTED", "TASK_STATE_WORKING")
+            and result.get("id")
+        ):
+            result = dict(result)
+            result["wait_irq_command"] = (
+                f"~/.local/bin/labflow-a2a wait-irq --agent antigravity "
+                f"--session {self_sid} --task {result['id']} --timeout 7200"
+            )
+        return result
 
     if name == "a2a_get_task":
         url = resolve_agent_url(str(args.get("agent") or "codex"))

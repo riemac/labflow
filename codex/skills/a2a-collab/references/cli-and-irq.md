@@ -4,27 +4,28 @@ In addition to MCP tools, Labflow installs both the official `a2a` CLI (`~/.loca
 
 ## Zero-CPU Interrupt Listener (`labflow-a2a wait-irq`)
 
-Because Antigravity App does not expose an external GUI message-injection API, an Antigravity session waiting on asynchronous peer work arms `wait-irq` as a background command. It blocks on Linux `inotify` with **0% CPU and 0 token burn**, and exits immediately as soon as **either** condition fires:
+Because Antigravity App does not expose an external GUI message-injection API, an Antigravity session waiting on asynchronous peer work **must** arm `wait-irq` as a background command immediately after `a2a_send(..., blocking=False)` (using the `wait_irq_command` returned by `a2a_send`). It blocks on Linux `inotify` with **0% CPU and 0 token burn**, and exits immediately as soon as **either** condition fires:
 
-1. **`event: "task_done"`**: The tracked outbound `--task <task_id>` reaches a terminal state (`TASK_STATE_COMPLETED`, `TASK_STATE_FAILED`, `TASK_STATE_CANCELED`) or the peer's Codex turn ends without replying (`turnCompletedWithoutReply: true`).
+1. **`event: "task_done"`**: Any tracked outbound `--task` reaches a terminal state (`TASK_STATE_COMPLETED`, `TASK_STATE_FAILED`, `TASK_STATE_CANCELED`) or the peer's Codex turn ends without replying (`turnCompletedWithoutReply: true`). When tracking multiple tasks, the output includes `"remaining_task_ids": [...]` so you can immediately re-arm for the still-running ones.
 2. **`event: "inbound_task"`**: The peer sends a mid-task `a2a_send` addressed to this Antigravity session (for example, a clarifying question, anomaly alert, or milestone update).
 
 ```bash
-# Arm listener for a specific Antigravity conversation and primary outbound task
+# Arm listener for a single task or multiple parallel outbound tasks (repeatable or comma-separated --task)
 ~/.local/bin/labflow-a2a wait-irq \
   --agent antigravity \
   --session <my-conversation-uuid> \
-  --task <primary-outbound-task-uuid> \
+  --task <task-uuid-1> \
+  --task <task-uuid-2> \
   --timeout 7200
 ```
 
 ### Handling Mid-Task Wakeups Cleanly
 
-When `wait-irq` returns `"event": "inbound_task"` while your primary task is still running:
+When `wait-irq` returns `"event": "inbound_task"` while your primary task(s) are still running:
 
 1. Read the peer's message (and any `attachments`) from the returned `inbox` array.
-2. Reply directly with `a2a_reply(task_id=<inbound_task_id>, text=...)` so the peer's blocking or waiting call resumes immediately.
-3. Re-arm `labflow-a2a wait-irq --agent antigravity --session <my-conversation-uuid> --task <primary-outbound-task-uuid>` so you continue listening for further check-ins and the final completion of the primary task.
+2. Reply directly with `a2a_reply(task_id=<inbound_task_id>, text=...)`—this immediately unblocks a blocking Codex caller or live-steers your reply back into a non-blocking Codex session.
+3. Re-arm `labflow-a2a wait-irq --agent antigravity --session <my-conversation-uuid> --task <active-task-ids>` so you continue listening for further check-ins and the final completion of every active task.
 
 Note that Antigravity's native background task stays alive even if the user sends you a new chat message in the meantime; you can respond to the user and issue a `delivery_mode="steer"` update to the peer without killing your active `wait-irq` task.
 
