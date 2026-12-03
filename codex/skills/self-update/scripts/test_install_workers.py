@@ -95,7 +95,7 @@ class WorkerInstallationTests(unittest.TestCase):
         role = tomllib.loads(source.read_text())
         self.assertIn("paper-editor", WORKERS)
         self.assertEqual(role["name"], "paper-editor")
-        self.assertEqual(role["model"], "gpt-5.6-terra")
+        self.assertEqual(role["model"], "gpt-6.1-terra")
         self.assertEqual(role["model_reasoning_effort"], "max")
         self.assertEqual(role["sandbox_mode"], "read-only")
         self.assertIn("paper-writing", role["developer_instructions"])

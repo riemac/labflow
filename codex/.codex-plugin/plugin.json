@@ -28,7 +28,9 @@
     "paper-editor",
     "stage-driven-research",
     "a2a-collab",
-    "a2a-research"
+    "a2a-research",
+    "math-verify",
+    "neat-freak"
   ],
   "skills": "./skills/",
   "mcpServers": "./.mcp.json",

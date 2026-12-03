@@ -17,7 +17,7 @@ Read `references/agents-template.md` before creating or substantially restructur
 
 ## Creation And Authorization
 
-- Do not create a root or nested `AGENTS.md` or `README.md` on your own. Creation requires an explicit user request naming or clearly requesting that document.
+- During authorized subsystem creation or architectural refactoring, the architect may proactively create a compact (`≤ 150`-line, zero parent duplication) nested `AGENTS.md` for a subtree that has distinct directory boundaries, interfaces, or pitfalls. Outside authorized structural work, creating a new root `AGENTS.md` or `README.md` still requires user confirmation (propose it clearly via `ask_question` when a growing subtree lacks local engineering contracts).
 - A direct request such as "sync up", "tidy up docs", "update AGENTS.md", "整理文档", "同步一下", "收尾", or an equivalent instruction authorizes maintenance of existing in-scope files.
 - During ordinary development, proactively notice stale, missing, duplicated, or conflicting guidance. Before editing existing documents for that reason, use an available user-input tool to show the affected files and proposed maintenance scope.
 - Do not turn a maintenance request into an unsolicited documentation expansion. Other files under `docs/` are outside the normal scope unless they directly conflict with an in-scope `AGENTS.md` or `README.md`.
@@ -31,6 +31,16 @@ Read `references/agents-template.md` before creating or substantially restructur
 - Keep every `AGENTS.md` at or below 150 lines. Shorter is preferred when it preserves the engineering contract.
 
 ## Maintenance Method
+
+```mermaid
+flowchart LR
+    Scope["1. Fix Authorized Scope"] --> Inspect["2. Audit Code, Configs & Existing Docs"]
+    Inspect --> Classify["3. Classify: Keep / Update / Move / Remove"]
+    Classify --> Edit["4. Edit In-Place (No Session Diaries)"]
+    Edit --> Verify["5. Verify Paths, Commands & <=150-Line Gate"]
+    Verify -->|"Drift or Contradiction Found"| Inspect
+    Verify -->|"All Verified"| Report["6. Report Changed Files & Open Decisions"]
+```
 
 1. Establish the authorized project and file scope. Enumerate existing root and nested `AGENTS.md` and `README.md` files in that scope; do not infer that missing files should be created.
 2. Read the applicable instruction chain and inspect the current code, configuration, tests, commands, and neighboring documentation needed to verify each statement.

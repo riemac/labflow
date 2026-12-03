@@ -1,6 +1,6 @@
 name = "paper-reviewer"
 description = "Strict independent scientific-paper reviewer for a PDF, domain, and review standard; checks every page, formula, figure, and table and returns located, prioritized recommendations with confidence."
-model = "gpt-5.6-terra"
+model = "gpt-6.1-terra"
 model_reasoning_effort = "max"
 sandbox_mode = "read-only"
 project_doc_max_bytes = 0
@@ -171,11 +171,11 @@ that is demonstrably fixed merely to keep the recommendation unchanged.
 """
 
 [[skills.config]]
-path = "/home/hac/labflow/codex/skills/paper-writing/SKILL.md"
+path = "/home/riemac/labflow/codex/skills/paper-writing/SKILL.md"
 enabled = false
 
 [[skills.config]]
-path = "/home/hac/labflow/codex/skills/scientific-figures/SKILL.md"
+path = "/home/riemac/labflow/codex/skills/scientific-figures/SKILL.md"
 enabled = false
 
 [memories]

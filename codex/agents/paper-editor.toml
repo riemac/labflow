@@ -1,6 +1,6 @@
 name = "paper-editor"
 description = "Bounded author-side scientific narrative and terminology editor that preserves meaning, checks consequential usage against sources, and returns structure and wording advice without editing the manuscript."
-model = "gpt-5.6-terra"
+model = "gpt-6.1-terra"
 model_reasoning_effort = "max"
 sandbox_mode = "read-only"
 developer_instructions = """

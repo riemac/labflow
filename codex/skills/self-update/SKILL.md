@@ -5,7 +5,7 @@ description: Update the Labflow Codex plugin's skills, dedicated workers, MCP co
 
 # Update Labflow For Codex
 
-Edit the source repository at `/home/hac/labflow`, following its applicable `AGENTS.md` files. The user request defines the authorized scope; do not require another confirmation for already-approved migration or cleanup. Explain consequential choices that remain unresolved.
+Edit the source repository at `/home/riemac/labflow`, following its applicable `AGENTS.md` files. The user request defines the authorized scope; do not require another confirmation for already-approved migration or cleanup. Explain consequential choices that remain unresolved.
 
 ## Source Surfaces
 
@@ -21,7 +21,7 @@ Keep `SKILL.md` files concise and operational. Put format templates and checklis
 Run the reload helper after modifying skills, worker definitions, manifests, or MCP configuration:
 
 ```bash
-/home/hac/labflow/codex/skills/self-update/scripts/reload_labflow_plugin.sh
+/home/riemac/labflow/codex/skills/self-update/scripts/reload_labflow_plugin.sh
 ```
 
 ## Validate And Reload
@@ -32,7 +32,7 @@ Run the reload helper after modifying skills, worker definitions, manifests, or 
 4. Refresh the installed plugin when needed:
 
 ```bash
-/home/hac/labflow/codex/skills/self-update/scripts/reload_labflow_plugin.sh
+/home/riemac/labflow/codex/skills/self-update/scripts/reload_labflow_plugin.sh
 ```
 
 Set `LABFLOW_CODEX_BIN` to the desired Codex executable when the App and shell versions differ. The helper refreshes the local marketplace, reinstalls the plugin, resolves the newest cache version containing the reviewer skills, and installs managed regular copies of the four tracked workers (`learning-worker`, `literature-worker`, `paper-editor`, and `paper-reviewer`) into `CODEX_HOME/agents`, preserving user-owned or modified managed files via a checksum ledger. Reviewer skill paths are injected and validated only for `paper-reviewer`; `paper-editor` retains access to the author-side `paper-writing` skill before any target is changed.

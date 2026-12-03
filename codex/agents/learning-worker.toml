@@ -1,6 +1,6 @@
 name = "learning-worker"
 description = "Bounded learning-forensics worker for one primary causal lens. Performs blind evidence analysis, cross-examination, or an authorized short probe and writes only assigned hidden dossier artifacts."
-model = "gpt-5.6-terra"
+model = "gpt-6.1-terra"
 model_reasoning_effort = "max"
 sandbox_mode = "workspace-write"
 developer_instructions = """

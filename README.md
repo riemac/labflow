@@ -1,6 +1,6 @@
 # labflow
 
-Labflow is a personal research workflow toolbox for Codex, OpenCode, and Copilot. The platforms share useful scientific contracts while serving different work: OpenCode carries the coding agents; Codex keeps its native primary agent and adds focused research evidence skills for papers and document work; Copilot leverages the VS Code Agents Window and CLI.
+Labflow is a personal research workflow toolbox spanning Antigravity and Codex (with peer integrations for OpenCode and Copilot). Antigravity serves as the research architect, human-facing documentation owner, and cross-workbench coordinator over A2A 1.0 (`a2a-collab`, `a2a-research`); Codex keeps its native primary agent and pairs deep execution/co-design with focused research evidence skills; both workbenches share mechanized mathematical verification (`math-verify` over `~/math-lab`) and project documentation governance (`neat-freak`).
 
 ## Research Evidence
 
@@ -16,7 +16,7 @@ The Codex-only [antigravity-writing](codex/skills/antigravity-writing/SKILL.md) 
 
 The Codex-only [imagegen-presentation-design](codex/skills/imagegen-presentation-design/SKILL.md) skill uses the host's image generator to explore and iteratively critique slide layouts, then reconstructs the chosen design with editable presentation objects and source-backed research material. Its [Chinese counterpart](codex/skills/imagegen-presentation-design/SKILL_CN.md) describes the same workflow.
 
-Codex's host skills handle Word, presentations, spreadsheets, PDF production, image generation, and general Deep Research when available. Labflow does not duplicate those production workflows or install a replacement primary agent. Native Plan Mode remains available. Other independent skills cover codebase research, scientific brainstorming, annotation, Git task flow, documentation maintenance, and explicit Obsidian operations.
+Codex's host skills handle Word, presentations, spreadsheets, PDF production, image generation, and general Deep Research when available. Labflow does not duplicate those production workflows or install a replacement primary agent. Native Plan Mode remains available. Other independent skills shared across Antigravity and Codex cover cross-workbench collaboration (`a2a-collab`, `a2a-research` with `references/rsi-loop.md`), mechanized math & formal verification (`math-verify` covering SymPy/CVXPY, Wolfram Engine / WLJS, PyTorch-CPU toy falsification, and Lean 4 + Mathlib in `~/math-lab`), documentation maintenance (`neat-freak`), dual-track code `annotation`, `codebase-research`, `git-task-flow`, and `stage-driven-research`.
 
 OpenCode additionally maintains Develop, Plan, and Paper primary agents, profiled configuration, image generation, and explicitly activated Autopilot. See [opencode/AGENTS.md](opencode/AGENTS.md) for its implementation and [opencode/config/README.md](opencode/config/README.md) for configuration.
 
@@ -96,11 +96,11 @@ The native `explorer`, `default`, and other general workers use the personal `co
 
 | Worker | Model | Reasoning effort |
 | --- | --- | --- |
-| Native general workers, including `explorer` | `gpt-5.6-luna` | `max` |
-| `learning-worker` | `gpt-5.6-terra` | `max` |
-| `literature-worker` | `gpt-5.6-terra` | `max` |
-| `paper-editor` | `gpt-5.6-terra` | `max` |
-| `paper-reviewer` | `gpt-5.6-terra` | `max` |
+| Native general workers, including `explorer` | `gpt-6-luna` | `max` |
+| `learning-worker` | `gpt-6.1-terra` | `max` |
+| `literature-worker` | `gpt-6.1-terra` | `max` |
+| `paper-editor` | `gpt-6.1-terra` | `max` |
+| `paper-reviewer` | `gpt-6.1-terra` | `max` |
 
 These are user-selected settings. Global defaults are stored under `[agents]` as `default_subagent_model` and `default_subagent_reasoning_effort`; they are personal configuration, not installed by the plugin helper. The primary omits runtime model overrides and starts independent workers without a full-history fork. No custom `explore-worker` is installed.
 

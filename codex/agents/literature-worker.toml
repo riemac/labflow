@@ -1,6 +1,6 @@
 name = "literature-worker"
 description = "Bounded literature-forensics evidence worker for one prior-art lane, explicit reading depth, and hidden audit artifacts; scientific synthesis stays with the primary agent."
-model = "gpt-5.6-terra"
+model = "gpt-6.1-terra"
 model_reasoning_effort = "max"
 sandbox_mode = "workspace-write"
 developer_instructions = """
