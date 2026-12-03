@@ -9,6 +9,7 @@ Read [../AGENTS.md](../AGENTS.md) for repository conventions. Codex uses its nat
 - `codex/.mcp.json`: PDF reader and DeepWiki MCP configuration. Host-level A2A 1.0 MCP registration (`[mcp_servers.a2a]` in `~/.codex/config.toml`) is managed separately by [../a2a/AGENTS.md](../a2a/AGENTS.md) via `a2a/install.sh` so machines without local A2A binaries stay unaffected.
 - `codex/skills/`: independent research abilities and maintenance support.
 - `codex/agents/*.toml`: dedicated worker definitions for learning forensics, literature forensics, author-side paper editing, and independent paper review.
+- `codex/global/AGENTS.md`: host-level global Codex instructions managed in Git and symlinked to `~/.codex/AGENTS.md` by `reload_labflow_plugin.sh` for cross-machine portability (distinct from this repository development guide).
 
 The manifest version tracks the repository `VERSION`, including OpenCode-only patch releases; a version synchronization does not imply a change to Codex agent behavior.
 
@@ -18,7 +19,7 @@ Document, presentation, spreadsheet, PDF production, image generation, and gener
 
 Literature and learning dossier layouts, scientific evidence semantics, and portable helpers remain compatible across platforms. Host tool names, worker registration, and lifecycle instructions are platform adapters. Do not change the dossier format merely to encode a Codex worker handle.
 
-The primary owns the user relationship, scientific decisions, central state, and human-facing reports. Workers receive bounded questions and disjoint hidden audit targets. Model and reasoning effort are managed by user configuration. The approved dedicated-worker settings are `gpt-5.6-terra` / `max`; global defaults in the personal `config.toml` select `gpt-5.6-luna` / `max` for native general workers. Do not supply runtime overrides or create a replacement `explorer` role. Start independent workers without full-history inheritance.
+The primary owns the user relationship, scientific decisions, central state, and human-facing reports. Workers receive bounded questions and disjoint hidden audit targets. Model and reasoning effort are managed by user configuration. The approved dedicated-worker settings are `gpt-6.1-terra` / `max`; global defaults in the personal `config.toml` select `gpt-6-luna` / `max` for native general workers. Do not supply runtime overrides or create a replacement `explorer` role. Start independent workers without full-history inheritance.
 
 Use native asynchronous subagents, continue non-overlapping work, and collect results at dependency boundaries. Reuse the worker for the same evidence chain. A persisted handle is host-specific routing metadata, not a cross-session revival guarantee; recover unavailable workers from permitted dossier artifacts. Learning blind rounds must start without inherited parent history and receive only sealed facts and the complete assignment.
 
@@ -26,12 +27,12 @@ Custom agents are discovered from `.codex/agents/*.toml` or `~/.codex/agents/*.t
 
 ## Development And Validation
 
-Work on `/home/hac/labflow` on `main`. Inspect the applicable instruction chain before edits and preserve unrelated local changes.
+Work on `/home/riemac/labflow` on `main`. Inspect the applicable instruction chain before edits and preserve unrelated local changes.
 
 Validate changed skills with the installed system validator:
 
 ```bash
-python3 /home/hac/.codex/skills/.system/skill-creator/scripts/quick_validate.py codex/skills/<skill-name>
+python3 /home/riemac/.codex/skills/.system/skill-creator/scripts/quick_validate.py codex/skills/<skill-name>
 ```
 
 Validate changed JSON with `python3 -m json.tool`, TOML with `tomllib`, and reload shell syntax with `bash -n`. Run the shared helper tests when changing literature/learning/review contracts:

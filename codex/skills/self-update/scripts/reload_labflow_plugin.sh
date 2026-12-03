@@ -133,4 +133,26 @@ else
     --target-dir "$codex_home/agents"
 fi
 
-printf 'Reload complete. Start a new Codex session to observe refreshed skills and custom workers.\n'
+# Symlink host-level global AGENTS.md from labflow/codex/global/AGENTS.md when present.
+global_agents_src="${marketplace_root}/codex/global/AGENTS.md"
+global_agents_dst="${codex_home}/AGENTS.md"
+if [[ -f "$global_agents_src" ]]; then
+  if [[ -L "$global_agents_dst" ]]; then
+    if [[ "$(readlink -f "$global_agents_dst")" != "$(readlink -f "$global_agents_src")" ]]; then
+      ln -sfn "$global_agents_src" "$global_agents_dst"
+      printf 'Updated global AGENTS.md symlink: %s -> %s\n' "$global_agents_dst" "$global_agents_src"
+    else
+      printf 'Global AGENTS.md symlink up to date: %s -> %s\n' "$global_agents_dst" "$global_agents_src"
+    fi
+  elif [[ -e "$global_agents_dst" ]]; then
+    backup="${global_agents_dst}.bak-$(date +%Y%m%d-%H%M%S)"
+    mv "$global_agents_dst" "$backup"
+    ln -s "$global_agents_src" "$global_agents_dst"
+    printf 'Backed up %s -> %s and linked -> %s\n' "$global_agents_dst" "$backup" "$global_agents_src"
+  else
+    ln -s "$global_agents_src" "$global_agents_dst"
+    printf 'Linked global AGENTS.md: %s -> %s\n' "$global_agents_dst" "$global_agents_src"
+  fi
+fi
+
+printf 'Reload complete. Start a new Codex session to observe refreshed skills, global AGENTS.md, and custom workers.\n'

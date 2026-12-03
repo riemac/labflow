@@ -9,7 +9,7 @@ Write annotations for a reader who **audits code line by line to stay in control
 
 ## Core Principles
 
-1. **Output language is Chinese with natural technical terms**: Write all docstrings and comments in clear, concise **Chinese**, keeping standard English technical terms, identifiers, physical units, and framework class names verbatim (for example, `decimation`, `step_dt`, `rad`, `ManagerBasedRLEnv`). Never mechanically translate variable names into stiff Chinese.
+1. **Output language is plain natural Chinese with standard technical terms**: Write all docstrings and comments in clear, concise, idiomatic **Chinese**, keeping standard English technical terms, identifiers, physical units, and framework class names verbatim (for example, `decimation`, `step_dt`, `rad`, `ManagerBasedRLEnv`). Never mechanically translate variable names or peer-agent handoff jargon into stiff Chinese (for example, write `并行环境` / `环境实例` rather than `槽位`, `留出测试集` rather than `确认键`, `锁定` rather than `封印`).
 2. **Dual-track fusion (freely combinable in one file)**:
    - **Algorithmic / Modeling / Physics / ML track → LaTeX**: Use standard Markdown `$...$` (inline) and `$$...$$` (display) for single-step equations, geometric/coordinate transforms, reward/loss terms, probability models, tensor shapes, and physical constraints. Load `references/research-latex.md` when annotating math-heavy or scientific code.
    - **Software Engineering / Framework / Pipeline / Config track → Mermaid + Contracts**: Use fenced ```` ```mermaid ```` blocks inside `r"""..."""` docstrings (`flowchart`, `sequenceDiagram`, `stateDiagram-v2`, `classDiagram`) for cross-module topology, step/reset call ordering, lifecycles, and config inheritance, paired with explicit data/runtime contracts. Load `references/engineering-mermaid.md` when annotating orchestration, config, CLI, or pipeline code.
@@ -18,7 +18,7 @@ Write annotations for a reader who **audits code line by line to stay in control
    - **Upstream / downstream contracts**: Who writes this state, who reads it, required call order, coordinate frame, tensor shape, and units.
    - **Theory vs engineering approximation delta**: Where the implementation deviates from the textbook/paper formula or ideal model, and why (numerical stability, framework hook semantics, efficiency, hardware safety).
    - **Implicit invariants and boundaries**: Non-obvious preconditions, deadbands, clipping ranges, reset masks, or solver-specific quirks.
-4. **Present-tense positive definitions only**: Describe what the current stable design is. Never leave historical diff narration ("we used to call this X, now changed to Y"), review debates, or agent self-justification traces inside stable source code.
+4. **Present-tense positive definitions only**: State what the current stable design is directly. Never leave historical diff narration ("we used to call this X, now changed to Y"), defensive negation framing ("no longer split into X, instead Y"), review debates, or agent self-justification traces inside stable source code.
 5. **Standard tags only**: Use ordinary industry tags (`TODO`, `FIXME`, `NOTE`) sparingly when genuinely warranted, and remove them once resolved. Do not invent custom tag taxonomies.
 
 ## Three-Tier Annotation Hierarchy
